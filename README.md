@@ -106,6 +106,8 @@
 
 ### 二、自定义弹匣贴图接口（`MagazineTextureExtension` 与 C# `MagazineTextureAPI`）
 
+> 完整**中英双语 XML 示例（含 `FeedModeExtension` 快捷写法、`Patches/` 补丁包写法与双语字段对照）**请参阅：[Docs/Modding_CustomMagazineTextures.md](Docs/Modding_CustomMagazineTextures.md)
+
 Mod 作者既可以通过零 C# 依赖的 XML `DefModExtension` 为单个武器或整组口径（`AmmoSetDef`）绑定自定义弹匣贴图，也可以通过 C# 公开静态接口 `CE_MagazineFed.MagazineTextureAPI` 在运行时动态注册或接管贴图解析。自定义贴图会同时作用于**地图掉落物渲染、背包物品图标以及管理界面中的弹匣卡片**。
 
 #### 解析优先级（高 → 低）
