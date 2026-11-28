@@ -1362,6 +1362,7 @@ namespace CE_MagazineFed
                     compMag.hasInsertedMagazine = true;
                     compMag.insertedMagAmmoSet = compAmmo.CurAmmoSet;
                     compMag.insertedMagCapacity = compAmmo.MagSize;
+                    compMag.insertedMagSourceWeaponDef = w.def;
                 }
 
                 AmmoSetDef set = compAmmo.CurAmmoSet;
@@ -1391,7 +1392,7 @@ namespace CE_MagazineFed
                 while (idx < looseRounds.Count)
                 {
                     int take = Math.Min(cap, looseRounds.Count - idx);
-                    var mag = Thing_CEMagazine.Create(set, cap, magSlot++);
+                    var mag = Thing_CEMagazine.Create(set, cap, magSlot++, w.def);
                     for (int k = 0; k < take; k++)
                     {
                         mag.rounds.Add(looseRounds[idx + k]);

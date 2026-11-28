@@ -1,10 +1,11 @@
+using UnityEngine;
 using Verse;
 
 namespace CE_MagazineFed
 {
     /// <summary>
     /// Optional DefModExtension allowing third-party mod authors to declare a weapon's default
-    /// feeding mode in XML without requiring a C# reference.
+    /// feeding mode and (optionally) custom magazine texture in XML without requiring a C# reference.
     /// Priority: Player Mod Settings Override > FeedModeExtension > CE reloadOneAtATime auto-detection.
     /// </summary>
     public class FeedModeExtension : DefModExtension
@@ -33,5 +34,26 @@ namespace CE_MagazineFed
         /// Values <= 0 are ignored.
         /// </summary>
         public float overrideReloadTime = -1f;
+
+        /// <summary>
+        /// Optional shorthand for custom magazine texture path on this weapon ThingDef.
+        /// For AmmoSetDef-level customization or capacity tiers, prefer MagazineTextureExtension.
+        /// </summary>
+        public string magazineTexPath;
+
+        /// <summary>
+        /// Optional shorthand for custom empty magazine texture path when 0 rounds remain.
+        /// </summary>
+        public string emptyMagazineTexPath;
+
+        /// <summary>
+        /// Optional draw size for the custom magazine on ground. Zero/non-positive uses (0.75, 0.75).
+        /// </summary>
+        public Vector2 magazineDrawSize = Vector2.zero;
+
+        /// <summary>
+        /// Optional tint color for the custom magazine texture.
+        /// </summary>
+        public Color magazineColor = Color.white;
     }
 }

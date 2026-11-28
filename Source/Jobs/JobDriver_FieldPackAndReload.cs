@@ -129,7 +129,7 @@ namespace CE_MagazineFed
                 }
                 if (workingMag == null && (CE_MagazineFedMod.Settings?.autoProvisionEmptyMags ?? true))
                 {
-                    workingMag = Thing_CEMagazine.Create(ca.CurAmmoSet, ca.MagSize, 0);
+                    workingMag = Thing_CEMagazine.Create(ca.CurAmmoSet, ca.MagSize, 0, Weapon?.def);
                     pawn.inventory.innerContainer.TryAdd(workingMag, true);
                 }
                 if (workingMag == null)

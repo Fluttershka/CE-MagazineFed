@@ -33,23 +33,29 @@
    - **武器供弹模式自定义**：设置页新增「武器供弹模式」标签，可按 Mod 来源、供弹模式与关键词筛选全部多发 CE 武器，单独或批量切换为「默认 / 弹匣供弹 / 单发弹仓 / 原版」并自动换算装弹时间（无需重启）。
    - 兼容 CE 装备方案（Loadout），不会误丢弹匣，并将弹匣内子弹计入弹药统计。
 
-## 面向 Mod 作者的 XML 兼容接口
+## 面向 Mod 作者的兼容与扩展接口
+
+### 一、XML 自定义供弹模式（`FeedModeExtension`）
 
 第三方武器 Mod 无需引用本 Mod 的 C# 程序集，即可通过 `CE_MagazineFed.FeedModeExtension` 为武器声明默认供弹方式。
 
-### 优先级规则
+#### 优先级规则
 
 **玩家 Mod 设置覆盖 > Mod 作者 XML `FeedModeExtension` > CE 原版 `reloadOneAtATime` 自动推断**
 
-### 字段说明
+#### 字段说明
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `defaultFeedMode` | 枚举 | `Auto` | 可选值：`Auto`（按 CE 自动推断）、`MagazineFed`（弹匣供弹）、`SingleLoad`（单发弹仓）、`VanillaCE`（交回 CE 原版处理） |
 | `autoAdjustReloadTime` | `bool` | `true` | 当 `defaultFeedMode` 与 CE 原版 `reloadOneAtATime` 不同时，是否自动同步 `reloadOneAtATime` 并按公式换算 `reloadTime`（单发→弹匣：`原时间 × 弹容 × 0.9`；弹匣→单发：`原时间 / 弹容`，保留 1 位小数）。设为 `false` 则保持原版换弹时间与方式不变 |
 | `overrideReloadTime` | `float` | `-1` | 可选，大于 `0` 时直接指定换弹时间（秒，保留 1 位小数），优先级高于 `autoAdjustReloadTime` |
+| `magazineTexPath` | `string` | `null` | 可选快捷字段：直接为该武器指定自定义弹匣贴图路径 |
+| `emptyMagazineTexPath` | `string` | `null` | 可选快捷字段：该武器空弹匣（0 发）时的贴图路径 |
+| `magazineDrawSize` | `Vector2` | `(0, 0)` | 可选快捷字段：地面绘制尺寸（为 0 时默认使用 `0.75`） |
+| `magazineColor` | `Color` | `(1, 1, 1, 1)` | 可选快捷字段：弹匣贴图染色 |
 
-### 方式一：直接在 `ThingDef` 中使用 `MayRequire`（最简推荐，按 `packageId` 软兼容）
+#### 方式 1：直接在 `ThingDef` 中使用 `MayRequire`（最简推荐，按 `packageId` 软兼容）
 
 ```xml
 <modExtensions>
@@ -60,7 +66,7 @@
 </modExtensions>
 ```
 
-### 方式二：通过 `Patches/` 补丁注入（或配合 `LoadFolders.xml` 的 `IfModActive="kuwa.ce.magazinefed"`）
+#### 方式 2：通过 `Patches/` 补丁注入（或配合 `LoadFolders.xml` 的 `IfModActive="kuwa.ce.magazinefed"`）
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -94,6 +100,106 @@
     </match>
   </Operation>
 </Patch>
+```
+
+---
+
+### 二、自定义弹匣贴图接口（`MagazineTextureExtension` 与 C# `MagazineTextureAPI`）
+
+Mod 作者既可以通过零 C# 依赖的 XML `DefModExtension` 为单个武器或整组口径（`AmmoSetDef`）绑定自定义弹匣贴图，也可以通过 C# 公开静态接口 `CE_MagazineFed.MagazineTextureAPI` 在运行时动态注册或接管贴图解析。自定义贴图会同时作用于**地图掉落物渲染、背包物品图标以及管理界面中的弹匣卡片**。
+
+#### 解析优先级（高 → 低）
+
+1. C# 动态解析器回调（`MagazineTextureAPI.RegisterResolver`，按优先级从高到低）
+2. C# 按武器注册（`RegisterWeaponTexture`）
+3. 武器 `ThingDef` 上的 XML `CE_MagazineFed.MagazineTextureExtension`
+4. 武器 `ThingDef` 上的 XML `CE_MagazineFed.FeedModeExtension` 快捷字段（`magazineTexPath`）
+5. C# 按口径注册（`RegisterAmmoSetTexture`，具体弹容优先于通用口径）
+6. `AmmoSetDef` 上的 XML `CE_MagazineFed.MagazineTextureExtension`
+7. 本 Mod 内置默认口径/容量图标
+
+#### 1. XML 方式（推荐，无需引用 C# 程序集）
+
+**A. 为单把武器指定自定义弹匣贴图（支持有弹/空弹区分）：**
+
+```xml
+<modExtensions>
+  <li MayRequire="kuwa.ce.magazinefed" Class="CE_MagazineFed.MagazineTextureExtension">
+    <texPath>Things/Item/Ammo/YourMod/CustomMag_Loaded</texPath>
+    <!-- 可选：0发空弹匣单独贴图，不填则复用 texPath -->
+    <emptyTexPath>Things/Item/Ammo/YourMod/CustomMag_Empty</emptyTexPath>
+    <!-- 可选：地面渲染大小（默认 0.75）与染色（默认纯白） -->
+    <drawSize>(0.85, 0.85)</drawSize>
+    <color>(1, 1, 1, 1)</color>
+  </li>
+</modExtensions>
+```
+
+**B. 为整个 `AmmoSetDef` 指定弹匣贴图（支持按容量分档或按精确弹容映射）：**
+
+```xml
+<CombatExtended.AmmoSetDef>
+  <defName>AmmoSet_YourCustomCaliber</defName>
+  ...
+  <modExtensions>
+    <li MayRequire="kuwa.ce.magazinefed" Class="CE_MagazineFed.MagazineTextureExtension">
+      <!-- 按容量档位（默认 small <= 18，drum >= 50，其余为 medium） -->
+      <smallTexPath>Things/Item/Ammo/YourMod/Mag_Small</smallTexPath>
+      <mediumTexPath>Things/Item/Ammo/YourMod/Mag_Standard</mediumTexPath>
+      <drumTexPath>Things/Item/Ammo/YourMod/Mag_Drum</drumTexPath>
+      <!-- 可选：按精确弹容单独覆盖（优先级高于分档） -->
+      <byCapacity>
+        <li>
+          <capacity>45</capacity>
+          <texPath>Things/Item/Ammo/YourMod/Mag_45rd</texPath>
+          <emptyTexPath>Things/Item/Ammo/YourMod/Mag_45rd_Empty</emptyTexPath>
+        </li>
+      </byCapacity>
+      <!-- 兜底默认路径 -->
+      <texPath>Things/Item/Ammo/YourMod/Mag_Default</texPath>
+    </li>
+  </modExtensions>
+</CombatExtended.AmmoSetDef>
+```
+
+> 贴图规格建议：方形透明背景 PNG（推荐 `128×128` 或 `256×256`），置于 Mod 的 `Textures/` 对应路径下（XML 中填写不含 `.png` 后缀的相对路径）。若填错路径，本 Mod 仅输出一次警告并自动回退到默认弹匣贴图，不会报错或显示红叉。
+
+#### 2. C# 运行时接口（`CE_MagazineFed.MagazineTextureAPI`）
+
+适合模块化武器、配件扩展等需要根据武器/弹药状态动态决定弹匣外观的 Mod：
+
+```csharp
+using CE_MagazineFed;
+using UnityEngine;
+using Verse;
+
+// 1) 按武器 defName 或 ThingDef 注册固定贴图
+MagazineTextureAPI.RegisterWeaponTexture(
+    "YourMod_PlasmaRifle",
+    texPath: "Things/Item/Ammo/YourMod/PlasmaCell_Full",
+    emptyTexPath: "Things/Item/Ammo/YourMod/PlasmaCell_Empty",
+    drawSize: new Vector2(0.8f, 0.8f),
+    color: Color.white);
+
+// 2) 按 AmmoSetDef（可选限定特定容量）注册贴图
+MagazineTextureAPI.RegisterAmmoSetTexture(
+    "AmmoSet_YourCustomCaliber",
+    texPath: "Things/Item/Ammo/YourMod/DrumMag",
+    capacity: 60);
+
+// 3) 注册动态解析回调（返回 true 表示接管该次渲染，false 继续沿后续规则回退）
+MagazineTextureAPI.RegisterResolver((ThingDef weaponDef, CombatExtended.AmmoSetDef ammoSet, int capacity, bool isEmpty, ref MagazineVisualInfo visual) =>
+{
+    if (weaponDef != null && weaponDef.defName == "YourMod_ModularCarbine" && capacity >= 45)
+    {
+        visual.texPath = isEmpty
+            ? "Things/Item/Ammo/YourMod/ExtendedMag_Empty"
+            : "Things/Item/Ammo/YourMod/ExtendedMag_Loaded";
+        visual.drawSize = new Vector2(0.85f, 0.85f);
+        return true;
+    }
+    return false;
+}, priority: 10);
 ```
 
 ## 依赖与加载顺序

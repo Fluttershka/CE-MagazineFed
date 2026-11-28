@@ -434,12 +434,14 @@ namespace CE_MagazineFed
 
             Widgets.BeginScrollView(listOuter, ref magListScroll, viewRect);
             float curY = 0f;
-            Texture2D magTex = CEMF_Textures.GetMagazineIcon(config.ammoSet, config.capacity);
 
             for (int i = 0; i < config.targetTotalMags; i++)
             {
                 AmmoPlan plan = config.GetPlan(i);
-                List<AmmoDef> actualRounds = GetActualRoundsForSlot(i, config, compMag, managedWeapons, invMags, out bool inGun, out bool exists);
+                List<AmmoDef> actualRounds = GetActualRoundsForSlot(i, config, compMag, managedWeapons, invMags, out bool inGun, out bool exists, out ThingDef slotWeaponDef);
+                ThingDef iconWeaponDef = slotWeaponDef ?? selectedWeapon?.def;
+                bool slotIsEmpty = !exists || actualRounds == null || actualRounds.Count == 0;
+                Texture2D magTex = MagazineTextureAPI.GetMagazineIcon(iconWeaponDef, config.ammoSet, config.capacity, isEmpty: slotIsEmpty, out Color magTint);
 
                 Rect card = new Rect(0f, curY, viewRect.width, cardH);
                 bool isSel = i == selectedMagIndex;
@@ -454,7 +456,10 @@ namespace CE_MagazineFed
                 }
 
                 // Mag icon
+                Color prevColor = GUI.color;
+                GUI.color = magTint;
                 GUI.DrawTexture(new Rect(card.x + 8f, card.y + 8f, 34f, 34f), magTex, ScaleMode.ScaleToFit);
+                GUI.color = prevColor;
 
                 // Label + location badge
                 Text.Font = GameFont.Small;
@@ -545,9 +550,19 @@ namespace CE_MagazineFed
             float y = rect.y + pad;
             float w = rect.width - pad * 2f;
 
-            // Shotgun tube banner icon
+            // Shotgun tube / custom weapon mag banner icon
             Rect artRect = new Rect(rect.x + (rect.width - 132f) * 0.5f, y, 132f, 132f);
-            GUI.DrawTexture(artRect, CEMF_Textures.TubeShotgun, ScaleMode.ScaleToFit);
+            if (MagazineTextureAPI.TryGetCustomMagazineIcon(compAmmo?.parent?.def, compAmmo?.CurAmmoSet, compAmmo?.MagSize ?? 0, isEmpty: (compAmmo?.CurMagCount ?? 0) <= 0, out Texture2D customBannerIcon, out Color customBannerTint))
+            {
+                Color prevBannerColor = GUI.color;
+                GUI.color = customBannerTint;
+                GUI.DrawTexture(artRect, customBannerIcon, ScaleMode.ScaleToFit);
+                GUI.color = prevBannerColor;
+            }
+            else
+            {
+                GUI.DrawTexture(artRect, CEMF_Textures.TubeShotgun, ScaleMode.ScaleToFit);
+            }
             y = artRect.yMax + 8f;
 
             Text.Font = GameFont.Small;
@@ -605,7 +620,7 @@ namespace CE_MagazineFed
             {
                 var invMags = MagazineUtility.GetMagazinesInInventory(selectedPawn, config.ammoSet, config.capacity);
                 var managedWeapons = MagazineUtility.GetManagedWeapons(selectedPawn);
-                actualRounds = GetActualRoundsForSlot(selectedMagIndex, config, compMag, managedWeapons, invMags, out _, out _);
+                actualRounds = GetActualRoundsForSlot(selectedMagIndex, config, compMag, managedWeapons, invMags, out _, out _, out _);
             }
 
             // ---- Section A: Ammo Palette ----
@@ -946,14 +961,17 @@ namespace CE_MagazineFed
             List<ThingWithComps> managedWeapons,
             List<Thing_CEMagazine> invMags,
             out bool inGun,
-            out bool exists)
+            out bool exists,
+            out ThingDef sourceWeaponDef)
         {
             inGun = false;
             exists = false;
+            sourceWeaponDef = null;
             if (selectedCompMag != null && selectedCompMag.hasInsertedMagazine && selectedCompMag.insertedMagPlanIndex == slotIndex)
             {
                 inGun = true;
                 exists = true;
+                sourceWeaponDef = selectedCompMag.insertedMagSourceWeaponDef ?? selectedCompMag.parent?.def;
                 return selectedCompMag.loadedRounds ?? new List<AmmoDef>();
             }
             if (managedWeapons != null && config != null)
@@ -968,6 +986,7 @@ namespace CE_MagazineFed
                         cm.SyncFromCompAmmo();
                         inGun = true;
                         exists = true;
+                        sourceWeaponDef = cm.insertedMagSourceWeaponDef ?? managedWeapons[w].def;
                         return cm.loadedRounds ?? new List<AmmoDef>();
                     }
                 }
@@ -977,6 +996,7 @@ namespace CE_MagazineFed
                 if (invMags[i].preferredPlanIndex == slotIndex)
                 {
                     exists = true;
+                    sourceWeaponDef = invMags[i].sourceWeaponDef;
                     return invMags[i].rounds ?? new List<AmmoDef>();
                 }
             }

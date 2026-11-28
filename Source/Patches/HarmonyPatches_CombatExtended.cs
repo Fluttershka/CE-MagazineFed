@@ -82,6 +82,7 @@ namespace CE_MagazineFed
                 cm.hasInsertedMagazine = true;
                 cm.insertedMagAmmoSet = __instance.CurAmmoSet;
                 cm.insertedMagCapacity = __instance.MagSize;
+                cm.insertedMagSourceWeaponDef = __instance.parent?.def;
             }
         }
     }

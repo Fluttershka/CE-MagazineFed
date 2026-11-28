@@ -194,6 +194,8 @@ namespace CE_MagazineFed
 
             // Gather all matching mag-fed weapons on this pawn that currently have an inserted magazine
             var insertedComps = new List<CompWeaponMagazine>();
+            ThingDef firstMatchingWeaponDef = null;
+            ThingDef customTexMatchingWeaponDef = null;
             var weapons = MagazineUtility.GetManagedWeapons(pawn);
             for (int i = 0; i < weapons.Count; i++)
             {
@@ -201,6 +203,14 @@ namespace CE_MagazineFed
                 if (!MagazineUtility.IsMagazineFedWeapon(ca)) continue;
                 if (ca.CurAmmoSet == config.ammoSet && ca.MagSize == config.capacity)
                 {
+                    if (firstMatchingWeaponDef == null)
+                    {
+                        firstMatchingWeaponDef = weapons[i].def;
+                    }
+                    if (customTexMatchingWeaponDef == null && MagazineTextureAPI.HasCustomMagazineTexture(weapons[i].def, config.ammoSet, config.capacity))
+                    {
+                        customTexMatchingWeaponDef = weapons[i].def;
+                    }
                     var cm = weapons[i].TryGetComp<CompWeaponMagazine>();
                     if (cm != null && cm.hasInsertedMagazine)
                     {
@@ -208,6 +218,7 @@ namespace CE_MagazineFed
                     }
                 }
             }
+            ThingDef provisionSourceWeaponDef = customTexMatchingWeaponDef ?? firstMatchingWeaponDef;
 
             int insertedCount = insertedComps.Count;
             if (config.targetTotalMags < insertedCount)
@@ -328,7 +339,7 @@ namespace CE_MagazineFed
                             break;
                         }
                     }
-                    var emptyMag = Thing_CEMagazine.Create(config.ammoSet, config.capacity, freeSlot);
+                    var emptyMag = Thing_CEMagazine.Create(config.ammoSet, config.capacity, freeSlot, provisionSourceWeaponDef);
                     if (!pawn.inventory.innerContainer.TryAdd(emptyMag, true))
                     {
                         emptyMag.Destroy(DestroyMode.Vanish);

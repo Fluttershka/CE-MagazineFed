@@ -33,22 +33,34 @@ namespace CE_MagazineFed
         /// </summary>
         public int emptyOnGroundTick = -1;
 
+        /// <summary>
+        /// Weapon ThingDef that originally spawned/ejected this magazine; used for weapon-specific custom magazine textures.
+        /// </summary>
+        public ThingDef sourceWeaponDef;
+
         private Graphic cachedCustomGraphic;
         private int cachedGraphicCapacity = -1;
         private AmmoSetDef cachedGraphicAmmoSet;
+        private ThingDef cachedGraphicWeaponDef;
+        private bool cachedGraphicIsEmpty;
+        private int cachedVisualVersion = -1;
+        private string cachedGraphicTexPath;
+        private Vector2 cachedGraphicDrawSize;
+        private Color cachedGraphicColor;
 
         public int LoadedCount => rounds?.Count ?? 0;
         public bool IsEmpty => LoadedCount == 0;
         public bool IsFull => LoadedCount >= capacity;
         public AmmoDef NextRound => LoadedCount > 0 ? rounds[0] : null;
 
-        public static Thing_CEMagazine Create(AmmoSetDef ammoSet, int capacity, int planIndex = -1)
+        public static Thing_CEMagazine Create(AmmoSetDef ammoSet, int capacity, int planIndex = -1, ThingDef sourceWeaponDef = null)
         {
             var mag = (Thing_CEMagazine)ThingMaker.MakeThing(CEMF_DefOf.CEMF_Magazine);
             mag.ammoSet = ammoSet;
             mag.capacity = Math.Max(1, capacity);
             mag.rounds = new List<AmmoDef>(mag.capacity);
             mag.preferredPlanIndex = planIndex;
+            mag.sourceWeaponDef = sourceWeaponDef;
             return mag;
         }
 
@@ -61,12 +73,41 @@ namespace CE_MagazineFed
         {
             get
             {
-                if (cachedCustomGraphic == null || cachedGraphicCapacity != capacity || cachedGraphicAmmoSet != ammoSet)
+                bool isEmpty = IsEmpty;
+                int regVersion = MagazineTextureAPI.VisualRegistryVersion;
+                if (cachedCustomGraphic == null
+                    || cachedVisualVersion != regVersion
+                    || cachedGraphicCapacity != capacity
+                    || cachedGraphicAmmoSet != ammoSet
+                    || cachedGraphicWeaponDef != sourceWeaponDef
+                    || cachedGraphicIsEmpty != isEmpty
+                    || MagazineTextureAPI.HasDynamicResolvers)
                 {
+                    MagazineTextureAPI.GetResolvedGraphicData(
+                        sourceWeaponDef,
+                        ammoSet,
+                        capacity,
+                        isEmpty,
+                        out string texPath,
+                        out Vector2 drawSize,
+                        out Color color);
+
+                    cachedVisualVersion = regVersion;
                     cachedGraphicCapacity = capacity;
                     cachedGraphicAmmoSet = ammoSet;
-                    string texPath = CEMF_Textures.GetMagazineTexPath(ammoSet, capacity);
-                    cachedCustomGraphic = GraphicDatabase.Get<Graphic_Single>(texPath, ShaderDatabase.Cutout, new Vector2(0.75f, 0.75f), Color.white);
+                    cachedGraphicWeaponDef = sourceWeaponDef;
+                    cachedGraphicIsEmpty = isEmpty;
+
+                    if (cachedCustomGraphic == null
+                        || !string.Equals(cachedGraphicTexPath, texPath, StringComparison.Ordinal)
+                        || cachedGraphicDrawSize != drawSize
+                        || cachedGraphicColor != color)
+                    {
+                        cachedGraphicTexPath = texPath;
+                        cachedGraphicDrawSize = drawSize;
+                        cachedGraphicColor = color;
+                        cachedCustomGraphic = GraphicDatabase.Get<Graphic_Single>(texPath, ShaderDatabase.Cutout, drawSize, color);
+                    }
                 }
                 return cachedCustomGraphic ?? base.Graphic;
             }
@@ -309,6 +350,7 @@ namespace CE_MagazineFed
         {
             base.ExposeData();
             Scribe_Defs.Look(ref ammoSet, "ammoSet");
+            Scribe_Defs.Look(ref sourceWeaponDef, "sourceWeaponDef");
             Scribe_Values.Look(ref capacity, "capacity", 30);
             Scribe_Collections.Look(ref rounds, "rounds", LookMode.Def);
             Scribe_Values.Look(ref preferredPlanIndex, "preferredPlanIndex", -1);

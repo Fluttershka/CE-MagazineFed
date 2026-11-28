@@ -39,6 +39,7 @@ namespace CE_MagazineFed
 
         public AmmoSetDef insertedMagAmmoSet;
         public int insertedMagCapacity;
+        public ThingDef insertedMagSourceWeaponDef;
 
         /// <summary>
         /// Persistent manual preference set when player right-click picks a specific magazine.
@@ -92,6 +93,7 @@ namespace CE_MagazineFed
             {
                 insertedMagAmmoSet = ca.CurAmmoSet;
                 insertedMagCapacity = ca.MagSize;
+                insertedMagSourceWeaponDef = parent?.def;
             }
         }
 
@@ -146,6 +148,7 @@ namespace CE_MagazineFed
                 hasInsertedMagazine = true;
                 insertedMagAmmoSet = ca.CurAmmoSet;
                 insertedMagCapacity = ca.MagSize;
+                insertedMagSourceWeaponDef = parent?.def;
             }
 
             if (loadedRounds.Count > 0 && loadedRounds[0] != null && ca.CurrentAmmo != loadedRounds[0])
@@ -203,11 +206,13 @@ namespace CE_MagazineFed
 
             AmmoSetDef set = insertedMagAmmoSet ?? ca.CurAmmoSet;
             int cap = insertedMagCapacity > 0 ? insertedMagCapacity : ca.MagSize;
-            var mag = Thing_CEMagazine.Create(set, cap, insertedMagPlanIndex);
+            ThingDef sourceDef = insertedMagSourceWeaponDef ?? parent?.def;
+            var mag = Thing_CEMagazine.Create(set, cap, insertedMagPlanIndex, sourceDef);
             mag.rounds.AddRange(loadedRounds);
 
             loadedRounds.Clear();
             hasInsertedMagazine = false;
+            insertedMagSourceWeaponDef = null;
             ca.CurMagCount = 0;
 
             if (holder != null)
@@ -248,6 +253,7 @@ namespace CE_MagazineFed
             insertedMagPlanIndex = mag.preferredPlanIndex >= 0 ? mag.preferredPlanIndex : 0;
             insertedMagAmmoSet = mag.ammoSet;
             insertedMagCapacity = mag.capacity;
+            insertedMagSourceWeaponDef = mag.sourceWeaponDef ?? parent?.def;
 
             // Remove magazine entity from inventory/map since it now lives inside the weapon
             if (mag.holdingOwner != null)
@@ -445,6 +451,7 @@ namespace CE_MagazineFed
             Scribe_Values.Look(ref insertedMagPlanIndex, "insertedMagPlanIndex", 0);
             Scribe_Defs.Look(ref insertedMagAmmoSet, "insertedMagAmmoSet");
             Scribe_Values.Look(ref insertedMagCapacity, "insertedMagCapacity", 0);
+            Scribe_Defs.Look(ref insertedMagSourceWeaponDef, "insertedMagSourceWeaponDef");
             Scribe_Values.Look(ref hasManualMagPref, "hasManualMagPref", false);
             Scribe_Collections.Look(ref manualPrefAmmoDefs, "manualPrefAmmoDefs", LookMode.Def);
             Scribe_Collections.Look(ref manualPrefAmmoCounts, "manualPrefAmmoCounts", LookMode.Value);
