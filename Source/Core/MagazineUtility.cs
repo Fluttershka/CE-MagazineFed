@@ -1252,6 +1252,26 @@ namespace CE_MagazineFed
             return total;
         }
 
+        public static int CountRoundsOfDefInInventoryMagazines(Pawn pawn, AmmoSetDef ammoSet, int capacity, AmmoDef ammoDef)
+        {
+            if (pawn?.inventory?.innerContainer == null || ammoSet == null) return 0;
+            if (ammoDef == null) return TotalRoundsInInventoryMagazines(pawn, ammoSet, capacity);
+
+            int total = 0;
+            var container = pawn.inventory.innerContainer;
+            for (int i = 0; i < container.Count; i++)
+            {
+                if (container[i] is Thing_CEMagazine mag && mag.Matches(ammoSet, capacity) && mag.rounds != null)
+                {
+                    for (int r = 0; r < mag.rounds.Count; r++)
+                    {
+                        if (mag.rounds[r] == ammoDef) total++;
+                    }
+                }
+            }
+            return total;
+        }
+
         public static bool HasCompatibleLooseAmmoInInventory(Pawn pawn, AmmoSetDef ammoSet)
         {
             if (pawn?.inventory?.innerContainer == null || ammoSet?.ammoTypes == null) return false;
@@ -1266,6 +1286,50 @@ namespace CE_MagazineFed
                         if (ammoSet.ammoTypes[j].ammo == ad) return true;
                     }
                 }
+            }
+            return false;
+        }
+
+        public static int CountCompatibleLooseAmmoInInventory(Pawn pawn, AmmoSetDef ammoSet)
+        {
+            if (pawn?.inventory?.innerContainer == null || ammoSet?.ammoTypes == null) return 0;
+            int total = 0;
+            var container = pawn.inventory.innerContainer;
+            for (int i = 0; i < container.Count; i++)
+            {
+                Thing t = container[i];
+                if (t.def is AmmoDef ad && t.stackCount > 0)
+                {
+                    for (int j = 0; j < ammoSet.ammoTypes.Count; j++)
+                    {
+                        if (ammoSet.ammoTypes[j].ammo == ad)
+                        {
+                            total += t.stackCount;
+                            break;
+                        }
+                    }
+                }
+            }
+            return total;
+        }
+
+        /// <summary>
+        /// True if `pawn` has compatible loose ammo AND a magazine shell (in inventory, seated in weapon, or auto-provisionable)
+        /// so `CEMF_FieldPackAndReload` can actually succeed without failing as Incompletable.
+        /// </summary>
+        public static bool CanFieldPackMagazine(Pawn pawn, CompAmmoUser compAmmo)
+        {
+            if (pawn == null || compAmmo == null || compAmmo.CurAmmoSet == null) return false;
+            if (!HasCompatibleLooseAmmoInInventory(pawn, compAmmo.CurAmmoSet)) return false;
+
+            if (CE_MagazineFedMod.Settings?.autoProvisionEmptyMags ?? true) return true;
+            var cm = compAmmo.parent?.TryGetComp<CompWeaponMagazine>();
+            if (cm != null && cm.hasInsertedMagazine) return true;
+
+            var invMags = GetMagazinesInInventory(pawn, compAmmo.CurAmmoSet, compAmmo.MagSize);
+            for (int i = 0; i < invMags.Count; i++)
+            {
+                if (!invMags[i].IsFull) return true;
             }
             return false;
         }
@@ -1342,6 +1406,81 @@ namespace CE_MagazineFed
         }
 
         /// <summary>
+        /// Lazy one-time safety net for non-player pawns under AllFactions mode:
+        /// if an enemy/NPC weapon has zero physical magazines in inventory (e.g. spawned before AllFactions was enabled,
+        /// or ammo was granted outside GenerateLoadoutFor/GenerateInventoryFor) while carrying compatible loose ammo,
+        /// pack that initial loose ammo into physical magazines so they can reload normally instead of stalling.
+        /// </summary>
+        public static void EnsureNpcWeaponMagazinesPacked(Pawn pawn, ThingWithComps weapon)
+        {
+            if (pawn == null || weapon == null || pawn.Faction == Faction.OfPlayer) return;
+            if (!ShouldUseMagazineSystem(pawn)) return;
+
+            var compAmmo = weapon.TryGetComp<CompAmmoUser>();
+            if (!IsMagazineFedWeapon(compAmmo) || compAmmo.CurAmmoSet == null || compAmmo.MagSize <= 1) return;
+
+            if (GetMagazinesInInventory(pawn, compAmmo.CurAmmoSet, compAmmo.MagSize).Count > 0) return;
+            if (!HasCompatibleLooseAmmoInInventory(pawn, compAmmo.CurAmmoSet)) return;
+
+            PackNpcWeaponLooseAmmo(pawn, weapon, compAmmo);
+            pawn.TryGetComp<CompInventory>()?.UpdateInventory();
+        }
+
+        private static void PackNpcWeaponLooseAmmo(Pawn pawn, ThingWithComps w, CompAmmoUser compAmmo)
+        {
+            var compMag = w.TryGetComp<CompWeaponMagazine>();
+            if (compMag != null)
+            {
+                compMag.SyncFromCompAmmo();
+                if (compMag.hasInsertedMagazine)
+                {
+                    compMag.insertedMagAmmoSet = compAmmo.CurAmmoSet;
+                    compMag.insertedMagCapacity = compAmmo.MagSize;
+                    compMag.insertedMagSourceWeaponDef = w.def;
+                }
+            }
+
+            AmmoSetDef set = compAmmo.CurAmmoSet;
+            int cap = compAmmo.MagSize;
+            if (set == null || cap <= 1 || pawn.inventory?.innerContainer == null) return;
+
+            // Gather all compatible loose ammo in inventory
+            var looseRounds = new List<AmmoDef>();
+            var container = pawn.inventory.innerContainer;
+            for (int i = container.Count - 1; i >= 0; i--)
+            {
+                Thing t = container[i];
+                if (t.def is AmmoDef ad && set.ammoTypes.Any(al => al.ammo == ad))
+                {
+                    for (int k = 0; k < t.stackCount; k++)
+                    {
+                        looseRounds.Add(ad);
+                    }
+                    container.Remove(t);
+                    t.Destroy(DestroyMode.Vanish);
+                }
+            }
+
+            // Pack into full magazines (plus a final partial mag if any left), continuing from any already-packed slots
+            int idx = 0;
+            int magSlot = GetMagazinesInInventory(pawn, set, cap).Count + (compMag != null && compMag.hasInsertedMagazine ? 1 : 0);
+            while (idx < looseRounds.Count)
+            {
+                int take = Math.Min(cap, looseRounds.Count - idx);
+                var mag = Thing_CEMagazine.Create(set, cap, magSlot++, w.def);
+                for (int k = 0; k < take; k++)
+                {
+                    mag.rounds.Add(looseRounds[idx + k]);
+                }
+                idx += take;
+                if (!container.TryAdd(mag, true) && pawn.MapHeld != null)
+                {
+                    GenPlace.TryPlaceThing(mag, pawn.PositionHeld, pawn.MapHeld, ThingPlaceMode.Near);
+                }
+            }
+        }
+
+        /// <summary>
         /// Packs an NPC/raider's generated loose ammo into physical magazines for their mag-fed weapons.
         /// </summary>
         public static void PackNpcInventoryIntoMagazines(Pawn pawn)
@@ -1354,55 +1493,7 @@ namespace CE_MagazineFed
             {
                 var compAmmo = w.TryGetComp<CompAmmoUser>();
                 if (!IsMagazineFedWeapon(compAmmo)) continue;
-
-                var compMag = w.TryGetComp<CompWeaponMagazine>();
-                if (compMag != null)
-                {
-                    compMag.SyncFromCompAmmo();
-                    compMag.hasInsertedMagazine = true;
-                    compMag.insertedMagAmmoSet = compAmmo.CurAmmoSet;
-                    compMag.insertedMagCapacity = compAmmo.MagSize;
-                    compMag.insertedMagSourceWeaponDef = w.def;
-                }
-
-                AmmoSetDef set = compAmmo.CurAmmoSet;
-                int cap = compAmmo.MagSize;
-                if (set == null || cap <= 1) continue;
-
-                // Gather all compatible loose ammo in inventory
-                var looseRounds = new List<AmmoDef>();
-                var container = pawn.inventory.innerContainer;
-                for (int i = container.Count - 1; i >= 0; i--)
-                {
-                    Thing t = container[i];
-                    if (t.def is AmmoDef ad && set.ammoTypes.Any(al => al.ammo == ad))
-                    {
-                        for (int k = 0; k < t.stackCount; k++)
-                        {
-                            looseRounds.Add(ad);
-                        }
-                        container.Remove(t);
-                        t.Destroy(DestroyMode.Vanish);
-                    }
-                }
-
-                // Pack into full magazines (plus a final partial mag if any left), continuing from any already-packed slots
-                int idx = 0;
-                int magSlot = GetMagazinesInInventory(pawn, set, cap).Count + (compMag != null && compMag.hasInsertedMagazine ? 1 : 0);
-                while (idx < looseRounds.Count)
-                {
-                    int take = Math.Min(cap, looseRounds.Count - idx);
-                    var mag = Thing_CEMagazine.Create(set, cap, magSlot++, w.def);
-                    for (int k = 0; k < take; k++)
-                    {
-                        mag.rounds.Add(looseRounds[idx + k]);
-                    }
-                    idx += take;
-                    if (!container.TryAdd(mag, true) && pawn.MapHeld != null)
-                    {
-                        GenPlace.TryPlaceThing(mag, pawn.PositionHeld, pawn.MapHeld, ThingPlaceMode.Near);
-                    }
-                }
+                PackNpcWeaponLooseAmmo(pawn, w, compAmmo);
             }
             pawn.TryGetComp<CompInventory>()?.UpdateInventory();
         }

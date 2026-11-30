@@ -23,6 +23,9 @@ namespace CE_MagazineFed
 
         private Thing_CEMagazine workingMag;
         private AmmoPlan targetPlan;
+        private ThingWithComps initPrimary;
+        private bool reloadingEquipped;
+        private bool reloadingInventory;
         private int nextSlotToFill;
         private int roundsPackedSoFar;
         private int pendingBatchCount = 1;
@@ -33,14 +36,28 @@ namespace CE_MagazineFed
         {
             base.ExposeData();
             Scribe_References.Look(ref workingMag, "workingMag");
+            Scribe_References.Look(ref initPrimary, "initPrimary");
+            Scribe_Values.Look(ref reloadingEquipped, "reloadingEquipped", false);
+            Scribe_Values.Look(ref reloadingInventory, "reloadingInventory", false);
             Scribe_Values.Look(ref nextSlotToFill, "nextSlotToFill", 0);
             Scribe_Values.Look(ref roundsPackedSoFar, "roundsPackedSoFar", 0);
             Scribe_Values.Look(ref pendingBatchCount, "pendingBatchCount", 1);
         }
 
+        private bool IsInvalidState()
+        {
+            if (Weapon == null || CompAmmo == null || CompMag == null) return true;
+            if (reloadingEquipped && pawn.equipment?.Primary != Weapon) return true;
+            if (reloadingInventory && (pawn.inventory == null || !pawn.inventory.innerContainer.Contains(Weapon))) return true;
+            if (!reloadingEquipped && !reloadingInventory) return true;
+            if (initPrimary != pawn.equipment?.Primary) return true;
+            return false;
+        }
+
         private AmmoPlan ResolveTargetPlan()
         {
             if (targetPlan != null) return targetPlan;
+            if (pawn == null || (pawn.Faction != Faction.OfPlayer && !pawn.IsColonist && !pawn.IsColonyMech)) return null;
             var ca = CompAmmo;
             if (ca == null || workingMag == null) return null;
             var cfg = GameComponent_MagazineManager.Instance?.GetOrCreateConfig(pawn, ca);
@@ -90,18 +107,29 @@ namespace CE_MagazineFed
 
         protected override IEnumerable<Toil> MakeNewToils()
         {
+            if (!reloadingEquipped && !reloadingInventory)
+            {
+                reloadingEquipped = pawn.equipment?.Primary == Weapon;
+                reloadingInventory = pawn.inventory != null && pawn.inventory.innerContainer.Contains(Weapon);
+                initPrimary = pawn.equipment?.Primary;
+            }
+
             this.FailOnDespawnedOrNull(TargetIndex.A);
             this.FailOnDestroyedOrNull(TargetIndex.B);
             if (pawn.MentalStateDef != MentalStateDefOf.Berserk && pawn.MentalStateDef != MentalStateDefOf.BerserkMechanoid)
             {
                 this.FailOnMentalState(TargetIndex.A);
             }
+            this.FailOn(IsInvalidState);
 
-            // If interrupted mid-pack while weapon has no magazine seated, re-seat workingMag if it has rounds (or seat empty back)
+            // If interrupted mid-pack while weapon is still held without a magazine seated, re-seat workingMag cleanly
             AddFinishAction(cond =>
             {
                 var cm = CompMag;
-                if (cm != null && !cm.hasInsertedMagazine && workingMag != null && !workingMag.Destroyed
+                bool stillHoldingWeapon = Weapon != null && !Weapon.Destroyed
+                    && (pawn?.equipment?.Primary == Weapon
+                        || (pawn?.inventory?.innerContainer != null && pawn.inventory.innerContainer.Contains(Weapon)));
+                if (stillHoldingWeapon && cm != null && !cm.hasInsertedMagazine && workingMag != null && !workingMag.Destroyed
                     && pawn?.inventory?.innerContainer != null && pawn.inventory.innerContainer.Contains(workingMag))
                 {
                     cm.InsertMagazine(workingMag, pawn);
@@ -138,10 +166,14 @@ namespace CE_MagazineFed
                     return;
                 }
 
-                var mgr = GameComponent_MagazineManager.Instance;
-                var cfg = mgr?.GetOrCreateConfig(pawn, ca);
-                int slotIdx = workingMag.preferredPlanIndex >= 0 ? workingMag.preferredPlanIndex : 0;
-                targetPlan = cfg?.GetPlan(slotIdx);
+                targetPlan = null;
+                if (pawn.Faction == Faction.OfPlayer || pawn.IsColonist || pawn.IsColonyMech)
+                {
+                    var mgr = GameComponent_MagazineManager.Instance;
+                    var cfg = mgr?.GetOrCreateConfig(pawn, ca);
+                    int slotIdx = workingMag.preferredPlanIndex >= 0 ? workingMag.preferredPlanIndex : 0;
+                    targetPlan = cfg?.GetPlan(slotIdx);
+                }
                 nextSlotToFill = workingMag.LoadedCount;
                 roundsPackedSoFar = 0;
 

@@ -5,6 +5,11 @@
     <driverClass>CE_MagazineFed.JobDriver_ReloadMagazine</driverClass>
     <reportString>reloading TargetB with magazine.</reportString>
     <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+    <modExtensions>
+      <li Class="CombatExtended.JobDefExtensionCE">
+        <isCrouchJob>true</isCrouchJob>
+      </li>
+    </modExtensions>
   </JobDef>
 
   <JobDef>
@@ -12,6 +17,11 @@
     <driverClass>CE_MagazineFed.JobDriver_FieldPackAndReload</driverClass>
     <reportString>hand-packing magazine for TargetB.</reportString>
     <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+    <modExtensions>
+      <li Class="CombatExtended.JobDefExtensionCE">
+        <isCrouchJob>true</isCrouchJob>
+      </li>
+    </modExtensions>
   </JobDef>
 
   <JobDef>
@@ -33,5 +43,10 @@
     <driverClass>CE_MagazineFed.JobDriver_PortLoad</driverClass>
     <reportString>port-loading TargetB.</reportString>
     <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+    <modExtensions>
+      <li Class="CombatExtended.JobDefExtensionCE">
+        <isCrouchJob>true</isCrouchJob>
+      </li>
+    </modExtensions>
   </JobDef>
 </Defs>

@@ -38,7 +38,7 @@ namespace CE_MagazineFed
     {
         public static void Prefix(CompAmmoUser __instance)
         {
-            if (!MagazineUtility.IsManagedWeapon(__instance)) return;
+            if (!MagazineUtility.IsManagedWeapon(__instance) || !MagazineUtility.ShouldUseMagazineSystem(__instance)) return;
             var cm = __instance.parent.TryGetComp<CompWeaponMagazine>();
             if (cm == null) return;
             cm.SyncFromCompAmmo();
@@ -54,7 +54,7 @@ namespace CE_MagazineFed
     {
         public static void Postfix(CompAmmoUser __instance, int ammoConsumedPerShot)
         {
-            if (!MagazineUtility.IsManagedWeapon(__instance)) return;
+            if (!MagazineUtility.IsManagedWeapon(__instance) || !MagazineUtility.ShouldUseMagazineSystem(__instance)) return;
             var cm = __instance.parent.TryGetComp<CompWeaponMagazine>();
             if (cm == null) return;
             cm.ConsumeFiredRounds(ammoConsumedPerShot <= 0 ? 1 : ammoConsumedPerShot);
@@ -102,7 +102,7 @@ namespace CE_MagazineFed
             }
             Pawn holder = __instance.Holder;
             __result = MagazineUtility.HasLoadedMagazineInInventory(holder, __instance.CurAmmoSet, __instance.MagSize)
-                       || MagazineUtility.HasCompatibleLooseAmmoInInventory(holder, __instance.CurAmmoSet);
+                       || MagazineUtility.CanFieldPackMagazine(holder, __instance);
             return false;
         }
     }
@@ -131,6 +131,26 @@ namespace CE_MagazineFed
                 return true;
             }
             __result = MagazineUtility.TotalRoundsInInventoryMagazines(__instance.Holder, __instance.CurAmmoSet, __instance.MagSize);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(CompAmmoUser), nameof(CompAmmoUser.MagsLeftSameTypeReadOnly), MethodType.Getter)]
+    public static class Patch_CompAmmoUser_MagsLeftSameTypeReadOnly
+    {
+        public static bool Prefix(CompAmmoUser __instance, ref int __result)
+        {
+            if (!MagazineUtility.IsMagazineFedWeapon(__instance) || !MagazineUtility.ShouldUseMagazineSystem(__instance))
+            {
+                return true;
+            }
+            AmmoDef curAmmo = __instance.CurrentAmmo ?? __instance.SelectedAmmo;
+            int inMags = MagazineUtility.CountRoundsOfDefInInventoryMagazines(__instance.Holder, __instance.CurAmmoSet, __instance.MagSize, curAmmo);
+            if (inMags == 0 && curAmmo != null)
+            {
+                inMags = MagazineUtility.CountLooseAmmoInInventory(__instance.Holder, curAmmo);
+            }
+            __result = inMags;
             return false;
         }
     }
@@ -273,6 +293,11 @@ namespace CE_MagazineFed
                 return false;
             }
 
+            if (holder.Faction != Faction.OfPlayer)
+            {
+                MagazineUtility.EnsureNpcWeaponMagazinesPacked(holder, __instance.parent);
+            }
+
             var cm = __instance.parent.TryGetComp<CompWeaponMagazine>();
             Thing_CEMagazine chosen = cm?.pendingSelectedMag;
             if (chosen != null && (chosen.Destroyed || chosen.IsEmpty || !holder.inventory.innerContainer.Contains(chosen)))
@@ -290,8 +315,8 @@ namespace CE_MagazineFed
                 return false;
             }
 
-            // No loaded magazine available -> if loose ammo exists, use slow field-packing (A4)!
-            if (MagazineUtility.HasCompatibleLooseAmmoInInventory(holder, __instance.CurAmmoSet))
+            // No loaded magazine available -> if loose ammo + magazine shell exist, use slow field-packing (A4)!
+            if (MagazineUtility.CanFieldPackMagazine(holder, __instance))
             {
                 __result = JobMaker.MakeJob(CEMF_DefOf.CEMF_FieldPackAndReload, holder, __instance.parent);
                 return false;
@@ -401,7 +426,7 @@ namespace CE_MagazineFed
             {
                 CE_Reflection.LastReloadJobTick(__instance) = GenTicks.TicksGame;
                 job.playerForced = true;
-                MoveWhileReloadUtility.StartJobPreservingMove(wielder, job, useOrderedJob: false);
+                MoveWhileReloadUtility.StartJobPreservingMove(wielder, job, useOrderedJob: false, cancelBusyStances: false);
             }
             if (cm != null)
             {
@@ -649,10 +674,19 @@ namespace CE_MagazineFed
 
                     if (ca.CurMagCount < ca.MagSize)
                     {
+                        if (pawn.Faction != Faction.OfPlayer)
+                        {
+                            MagazineUtility.EnsureNpcWeaponMagazinesPacked(pawn, weapon);
+                        }
                         var bestMag = MagazineUtility.FindBestLoadedMagazine(pawn, ca, minLoadedCountExclusive: ca.CurMagCount);
                         if (bestMag != null)
                         {
                             __result = JobMaker.MakeJob(CEMF_DefOf.CEMF_ReloadMagazine, pawn, weapon, bestMag);
+                            return false;
+                        }
+                        if (ca.CurMagCount <= 0 && MagazineUtility.CanFieldPackMagazine(pawn, ca))
+                        {
+                            __result = JobMaker.MakeJob(CEMF_DefOf.CEMF_FieldPackAndReload, pawn, weapon);
                             return false;
                         }
                     }
@@ -689,10 +723,29 @@ namespace CE_MagazineFed
                 if (ca == null) continue;
                 if (MagazineUtility.IsMagazineFedWeapon(ca))
                 {
+                    if (Controller.settings.OpportunisticReloadMode == OpportunisticReloadMode.Any
+                        && ca.CurMagCount > ca.TryReloadOn)
+                    {
+                        continue;
+                    }
+
                     if (ca.CurMagCount < ca.MagSize)
                     {
                         var bestMag = MagazineUtility.FindBestLoadedMagazine(pawn, ca, minLoadedCountExclusive: ca.CurMagCount);
                         if (bestMag != null)
+                        {
+                            __result = 9.1f;
+                            return false;
+                        }
+                        if (pawn.Faction != Faction.OfPlayer
+                            && MagazineUtility.GetMagazinesInInventory(pawn, ca.CurAmmoSet, ca.MagSize).Count == 0
+                            && MagazineUtility.CountCompatibleLooseAmmoInInventory(pawn, ca.CurAmmoSet) > ca.CurMagCount)
+                        {
+                            // Read-only probe matching EnsureNpcWeaponMagazinesPacked in TryGiveJob
+                            __result = 9.1f;
+                            return false;
+                        }
+                        if (ca.CurMagCount <= 0 && MagazineUtility.CanFieldPackMagazine(pawn, ca))
                         {
                             __result = 9.1f;
                             return false;
@@ -1636,6 +1689,241 @@ namespace CE_MagazineFed
             {
                 __result = mag.GetFullMagazineBulk();
             }
+        }
+    }
+
+    // =========================================================================
+    // 11. Universal safety redirect for direct CE ReloadWeapon jobs on mag-fed weapons
+    //     (catches Harmony_JobGiver_ConfigurableHostilityResponse, CompUnderBarrel, and third-party AI mods
+    //      that construct CE_JobDefOf.ReloadWeapon directly instead of calling CompAmmoUser.TryMakeReloadJob)
+    // =========================================================================
+
+    [HarmonyPatch(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.StartJob))]
+    public static class Patch_Pawn_JobTracker_StartJob_RedirectReloadWeapon
+    {
+        public static bool Prefix(Pawn ___pawn, ref Job newJob)
+        {
+            if (___pawn == null || newJob == null || newJob.def != CE_JobDefOf.ReloadWeapon) return true;
+            ThingWithComps weapon = newJob.targetB.Thing as ThingWithComps;
+            if (weapon == null) return true;
+
+            var ca = weapon.TryGetComp<CompAmmoUser>();
+            if (ca == null || !MagazineUtility.IsMagazineFedWeapon(ca) || !MagazineUtility.ShouldUseMagazineSystem(ca))
+            {
+                return true;
+            }
+
+            JobDef curDef = ___pawn.CurJobDef;
+            if (curDef == CEMF_DefOf.CEMF_ReloadMagazine || curDef == CEMF_DefOf.CEMF_FieldPackAndReload)
+            {
+                // Already executing our reload job; prevent external callers (e.g. ConfigurableHostilityResponse
+                // which only checks `curDriver is JobDriver_Reload`) from restarting reload progress from 0%.
+                return false;
+            }
+
+            Job redirected = ca.TryMakeReloadJob();
+            if (redirected == null)
+            {
+                return false;
+            }
+            CE_Reflection.LastReloadJobTick(ca) = GenTicks.TicksGame;
+            redirected.playerForced = newJob.playerForced;
+            newJob = redirected;
+            return true;
+        }
+    }
+
+    // =========================================================================
+    // 12. CAI 5000 (CombatAI) soft compatibility:
+    //     Protect CEMF_ReloadMagazine, CEMF_FieldPackAndReload, and CEMF_PortLoad from being interrupted
+    //     by CombatAI's tactical cover/reaction/scan ticks (which only whitelist CE ReloadWeapon).
+    //     Preserves OnScanFinished sight/enemy state updates, grenade evasion, retreat, and melee reaction.
+    // =========================================================================
+
+    internal static class CombatAICompatHelper
+    {
+        [ThreadStatic]
+        internal static Pawn OnScanGuardedPawn;
+
+        public static bool IsProtectedReloadJob(JobDef curDef)
+        {
+            return curDef == CEMF_DefOf.CEMF_ReloadMagazine
+                || curDef == CEMF_DefOf.CEMF_FieldPackAndReload
+                || curDef == CEMF_DefOf.CEMF_PortLoad;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_CombatAI_CompTickRare_PreserveReload
+    {
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static System.Reflection.MethodBase TargetMethod()
+        {
+            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
+            return type != null ? AccessTools.Method(type, "CompTickRare") : null;
+        }
+
+        public static bool Prefix(ThingComp __instance)
+        {
+            Pawn pawn = __instance?.parent as Pawn;
+            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef))
+            {
+                return false;
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_CombatAI_TryRangedReaction_PreserveReload
+    {
+        public static bool Prepare()
+        {
+            var m = TargetMethod() as System.Reflection.MethodInfo;
+            return m != null && m.ReturnType == typeof(void);
+        }
+
+        public static System.Reflection.MethodBase TargetMethod()
+        {
+            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
+            return type != null ? AccessTools.Method(type, "TryRangedReaction") : null;
+        }
+
+        public static bool Prefix(ThingComp __instance)
+        {
+            Pawn pawn = __instance?.parent as Pawn;
+            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef))
+            {
+                return false;
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_CombatAI_TrySearchAndDestroy_PreserveReload
+    {
+        public static bool Prepare()
+        {
+            var m = TargetMethod() as System.Reflection.MethodInfo;
+            return m != null && m.ReturnType == typeof(bool);
+        }
+
+        public static System.Reflection.MethodBase TargetMethod()
+        {
+            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
+            return type != null ? AccessTools.Method(type, "TrySearchAndDestroy") : null;
+        }
+
+        public static bool Prefix(ThingComp __instance, ref bool __result)
+        {
+            Pawn pawn = __instance?.parent as Pawn;
+            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef))
+            {
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_CombatAI_TryIssueMechanoidReturnToRange_PreserveReload
+    {
+        public static bool Prepare()
+        {
+            var m = TargetMethod() as System.Reflection.MethodInfo;
+            return m != null && m.ReturnType == typeof(bool);
+        }
+
+        public static System.Reflection.MethodBase TargetMethod()
+        {
+            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
+            return type != null ? AccessTools.Method(type, "TryIssueMechanoidReturnToRange") : null;
+        }
+
+        public static bool Prefix(ThingComp __instance, ref bool __result)
+        {
+            Pawn pawn = __instance?.parent as Pawn;
+            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef))
+            {
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_CombatAI_OnScanFinished_GuardStopAll
+    {
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static System.Reflection.MethodBase TargetMethod()
+        {
+            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
+            return type != null ? AccessTools.Method(type, "OnScanFinished") : null;
+        }
+
+        public static void Prefix(ThingComp __instance)
+        {
+            Pawn pawn = __instance?.parent as Pawn;
+            CombatAICompatHelper.OnScanGuardedPawn = (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef)) ? pawn : null;
+        }
+
+        public static Exception Finalizer(Exception __exception)
+        {
+            CombatAICompatHelper.OnScanGuardedPawn = null;
+            return __exception;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_CombatAI_TryMeleeReaction_ReleaseStopAllGuard
+    {
+        public static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        public static System.Reflection.MethodBase TargetMethod()
+        {
+            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
+            return type != null ? AccessTools.Method(type, "TryMeleeReaction") : null;
+        }
+
+        public static void Prefix()
+        {
+            // Allow genuine melee defense reactions to interrupt reload if an enemy rushes into melee
+            CombatAICompatHelper.OnScanGuardedPawn = null;
+        }
+    }
+
+    [HarmonyPatch(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.StopAll))]
+    public static class Patch_Pawn_JobTracker_StopAll_CombatAIGuard
+    {
+        public static bool Prepare()
+        {
+            return AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI") != null;
+        }
+
+        public static bool Prefix(Pawn ___pawn)
+        {
+            if (CombatAICompatHelper.OnScanGuardedPawn != null
+                && ___pawn == CombatAICompatHelper.OnScanGuardedPawn
+                && CombatAICompatHelper.IsProtectedReloadJob(___pawn.CurJobDef))
+            {
+                // Block CAI OnScanFinished's RetreatedRecently StopAll() from cancelling an active reload
+                return false;
+            }
+            return true;
         }
     }
 }
