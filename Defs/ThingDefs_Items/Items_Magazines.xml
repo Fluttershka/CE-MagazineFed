@@ -36,5 +36,8 @@
     <comps>
       <li Class="CompProperties_Forbiddable" />
     </comps>
+    <inspectorTabs>
+      <li>CE_MagazineFed.ITab_MagazineContents</li>
+    </inspectorTabs>
   </ThingDef>
 </Defs>

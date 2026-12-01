@@ -182,6 +182,62 @@ namespace CE_MagazineFed
             return sb.ToString().TrimEndNewlines();
         }
 
+        public override IEnumerable<StatDrawEntry> SpecialDisplayStats()
+        {
+            foreach (var entry in base.SpecialDisplayStats())
+            {
+                yield return entry;
+            }
+
+            if (ammoSet != null)
+            {
+                var ammoLinks = ammoSet.ammoTypes?
+                    .Where(al => al?.ammo != null)
+                    .Select(al => new Dialog_InfoCard.Hyperlink(al.ammo))
+                    .ToList();
+
+                yield return new StatDrawEntry(
+                    StatCategoryDefOf.BasicsImportant,
+                    "CEMF_Detail_StatCaliber".Translate(),
+                    ammoSet.LabelCap.RawText,
+                    "CEMF_Detail_StatCaliberDesc".Translate(),
+                    99950,
+                    hyperlinks: ammoLinks);
+            }
+
+            int cap = Math.Max(1, Math.Max(capacity, LoadedCount));
+            int empty = Math.Max(0, cap - LoadedCount);
+            StringBuilder report = new StringBuilder();
+            report.AppendLine("CEMF_MagInspectLoaded".Translate(LoadedCount, cap));
+            report.AppendLine("CEMF_Detail_LegendEmpty".Translate(empty));
+            if (NextRound != null)
+            {
+                report.AppendLine("CEMF_MagInspectNext".Translate(NextRound.LabelCap));
+                var counts = GetAmmoCounts();
+                string breakdown = string.Join("\n", counts.OrderByDescending(kv => kv.Value).Select(kv => $"- {kv.Value}× {kv.Key.LabelCap.RawText}"));
+                report.AppendLine();
+                report.Append(breakdown);
+            }
+
+            yield return new StatDrawEntry(
+                StatCategoryDefOf.BasicsImportant,
+                "CEMF_Detail_StatLoaded".Translate(),
+                $"{LoadedCount} / {cap}",
+                report.ToString().TrimEndNewlines(),
+                99940);
+
+            if (sourceWeaponDef != null)
+            {
+                yield return new StatDrawEntry(
+                    StatCategoryDefOf.BasicsImportant,
+                    "CEMF_Detail_StatSourceWeapon".Translate(),
+                    sourceWeaponDef.LabelCap.RawText,
+                    "CEMF_Detail_StatSourceWeaponDesc".Translate(),
+                    99930,
+                    hyperlinks: new[] { new Dialog_InfoCard.Hyperlink(sourceWeaponDef) });
+            }
+        }
+
         public override IEnumerable<Gizmo> GetGizmos()
         {
             foreach (var g in base.GetGizmos())

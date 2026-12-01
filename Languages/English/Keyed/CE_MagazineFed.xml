@@ -69,6 +69,23 @@
   <CEMF_Gizmo_MarkUnloadDesc>Mark selected loaded magazines to be batch-unloaded into loose ammo by hauling colonists.</CEMF_Gizmo_MarkUnloadDesc>
   <CEMF_Gizmo_RecycleEmptyLabel>Clear Empty</CEMF_Gizmo_RecycleEmptyLabel>
   <CEMF_Gizmo_RecycleEmptyDesc>Immediately remove selected empty magazine shells from the ground/stockpile.</CEMF_Gizmo_RecycleEmptyDesc>
+  <CEMF_Tab_MagContents>Rounds</CEMF_Tab_MagContents>
+  <CEMF_Detail_PanelTitle>Magazine Round Arrangement ({0})</CEMF_Detail_PanelTitle>
+  <CEMF_Detail_CountSummary>Loaded {0} / {1} ({2} empty)</CEMF_Detail_CountSummary>
+  <CEMF_Detail_OrderHint>Firing order: #1 (gold border) fires first → #{0} fires last</CEMF_Detail_OrderHint>
+  <CEMF_Detail_EmptyCell>—</CEMF_Detail_EmptyCell>
+  <CEMF_Detail_SlotTooltipFirst>Shot #{0} (Fires Next)\nAmmo: {1}</CEMF_Detail_SlotTooltipFirst>
+  <CEMF_Detail_SlotTooltipFirstClick>Shot #{0} (Fires Next)\nAmmo: {1}\nClick to inspect ammo details</CEMF_Detail_SlotTooltipFirstClick>
+  <CEMF_Detail_SlotTooltipLoaded>Shot #{0} (Firing Order)\nAmmo: {1}</CEMF_Detail_SlotTooltipLoaded>
+  <CEMF_Detail_SlotTooltipLoadedClick>Shot #{0} (Firing Order)\nAmmo: {1}\nClick to inspect ammo details</CEMF_Detail_SlotTooltipLoadedClick>
+  <CEMF_Detail_SlotTooltipEmpty>Slot #{0} (Empty)</CEMF_Detail_SlotTooltipEmpty>
+  <CEMF_Detail_LegendEmpty>{0}× Empty</CEMF_Detail_LegendEmpty>
+  <CEMF_Detail_ClickAmmoHint>Click to inspect ammo details</CEMF_Detail_ClickAmmoHint>
+  <CEMF_Detail_StatCaliber>Caliber</CEMF_Detail_StatCaliber>
+  <CEMF_Detail_StatCaliberDesc>The ammunition caliber compatible with this magazine. Use the links below to inspect compatible ammo types.</CEMF_Detail_StatCaliberDesc>
+  <CEMF_Detail_StatLoaded>Loaded rounds</CEMF_Detail_StatLoaded>
+  <CEMF_Detail_StatSourceWeapon>Source weapon</CEMF_Detail_StatSourceWeapon>
+  <CEMF_Detail_StatSourceWeaponDesc>The weapon type that originally spawned or ejected this magazine.</CEMF_Detail_StatSourceWeaponDesc>
 
   <!-- Gizmos & Reload Menu -->
   <CEMF_Gizmo_ManageLabel>Magazines</CEMF_Gizmo_ManageLabel>

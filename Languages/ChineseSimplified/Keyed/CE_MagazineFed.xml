@@ -69,6 +69,23 @@
   <CEMF_Gizmo_MarkUnloadDesc>标记选中的所有有弹弹匣，由殖民者在搬运工作时批量清空为散装子弹（支持框选多个弹匣一键批量标记）。</CEMF_Gizmo_MarkUnloadDesc>
   <CEMF_Gizmo_RecycleEmptyLabel>清理空弹匣</CEMF_Gizmo_RecycleEmptyLabel>
   <CEMF_Gizmo_RecycleEmptyDesc>立即清理回收选中的空弹匣壳（支持框选多个空弹匣一键清理）。</CEMF_Gizmo_RecycleEmptyDesc>
+  <CEMF_Tab_MagContents>弹匣排列</CEMF_Tab_MagContents>
+  <CEMF_Detail_PanelTitle>弹匣内部子弹排列（{0}）</CEMF_Detail_PanelTitle>
+  <CEMF_Detail_CountSummary>已装填 {0} / {1}（空槽 {2}）</CEMF_Detail_CountSummary>
+  <CEMF_Detail_OrderHint>发射顺位：#1（金框）最先射出 → #{0} 最后射出</CEMF_Detail_OrderHint>
+  <CEMF_Detail_EmptyCell>空</CEMF_Detail_EmptyCell>
+  <CEMF_Detail_SlotTooltipFirst>第 {0} 发（下一发射出）\n弹种：{1}</CEMF_Detail_SlotTooltipFirst>
+  <CEMF_Detail_SlotTooltipFirstClick>第 {0} 发（下一发射出）\n弹种：{1}\n点击查看该弹药详情</CEMF_Detail_SlotTooltipFirstClick>
+  <CEMF_Detail_SlotTooltipLoaded>第 {0} 发（发射顺位）\n弹种：{1}</CEMF_Detail_SlotTooltipLoaded>
+  <CEMF_Detail_SlotTooltipLoadedClick>第 {0} 发（发射顺位）\n弹种：{1}\n点击查看该弹药详情</CEMF_Detail_SlotTooltipLoadedClick>
+  <CEMF_Detail_SlotTooltipEmpty>第 {0} 发（空槽位）</CEMF_Detail_SlotTooltipEmpty>
+  <CEMF_Detail_LegendEmpty>{0}× 空槽位</CEMF_Detail_LegendEmpty>
+  <CEMF_Detail_ClickAmmoHint>点击查看该弹药详情</CEMF_Detail_ClickAmmoHint>
+  <CEMF_Detail_StatCaliber>适配口径</CEMF_Detail_StatCaliber>
+  <CEMF_Detail_StatCaliberDesc>此弹匣所适配的弹药口径。可点击下方链接查看该口径下的各种可用弹药。</CEMF_Detail_StatCaliberDesc>
+  <CEMF_Detail_StatLoaded>当前装弹量</CEMF_Detail_StatLoaded>
+  <CEMF_Detail_StatSourceWeapon>来源武器</CEMF_Detail_StatSourceWeapon>
+  <CEMF_Detail_StatSourceWeaponDesc>最初生成或退下此弹匣的武器类型。</CEMF_Detail_StatSourceWeaponDesc>
 
   <!-- Gizmos & Reload Menu -->
   <CEMF_Gizmo_ManageLabel>弹匣方案</CEMF_Gizmo_ManageLabel>
