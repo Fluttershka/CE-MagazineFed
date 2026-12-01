@@ -439,11 +439,16 @@ namespace CE_MagazineFed
         public string GetLoadedBreakdownSummary()
         {
             SyncFromCompAmmo();
-            if (loadedRounds == null || loadedRounds.Count == 0) return "CEMF_MagEmpty".Translate();
+            return FormatRoundsBreakdown(loadedRounds);
+        }
+
+        public static string FormatRoundsBreakdown(List<AmmoDef> rounds)
+        {
+            if (rounds == null || rounds.Count == 0) return "CEMF_MagEmpty".Translate();
             var dict = new Dictionary<AmmoDef, int>();
-            for (int i = 0; i < loadedRounds.Count; i++)
+            for (int i = 0; i < rounds.Count; i++)
             {
-                var ad = loadedRounds[i];
+                var ad = rounds[i];
                 if (ad == null) continue;
                 if (dict.TryGetValue(ad, out int cur)) dict[ad] = cur + 1;
                 else dict[ad] = 1;

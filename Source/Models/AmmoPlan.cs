@@ -294,7 +294,7 @@ namespace CE_MagazineFed
 
         public PawnWeaponAmmoConfig(AmmoSetDef ammoSet, int capacity, bool isSingleLoad, AmmoDef defaultAmmo = null, int initialMagCount = 4)
         {
-            this.ammoSet = ammoSet;
+            this.ammoSet = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
             this.capacity = Math.Max(1, capacity);
             this.isSingleLoad = isSingleLoad;
             this.targetTotalMags = isSingleLoad ? 1 : Math.Max(1, initialMagCount);
@@ -303,7 +303,7 @@ namespace CE_MagazineFed
 
         public bool Matches(AmmoSetDef set, int cap, bool singleLoad)
         {
-            return ammoSet == set && capacity == cap && isSingleLoad == singleLoad;
+            return MagazineUtility.AreAmmoSetsEquivalent(ammoSet, set) && capacity == cap && isSingleLoad == singleLoad;
         }
 
         public void EnsurePlansMatchCount(AmmoDef defaultAmmo = null)
@@ -374,6 +374,10 @@ namespace CE_MagazineFed
             Scribe_Collections.Look(ref magPlans, "magPlans", LookMode.Deep);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
+                if (ammoSet != null)
+                {
+                    ammoSet = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
+                }
                 EnsurePlansMatchCount();
             }
         }
@@ -386,9 +390,10 @@ namespace CE_MagazineFed
         public PawnWeaponAmmoConfig GetConfig(AmmoSetDef ammoSet, int capacity, bool isSingleLoad)
         {
             if (configs == null) configs = new List<PawnWeaponAmmoConfig>();
+            AmmoSetDef canonical = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
             for (int i = 0; i < configs.Count; i++)
             {
-                if (configs[i] != null && configs[i].Matches(ammoSet, capacity, isSingleLoad))
+                if (configs[i] != null && configs[i].Matches(canonical, capacity, isSingleLoad))
                 {
                     configs[i].EnsurePlansMatchCount();
                     return configs[i];
@@ -399,11 +404,12 @@ namespace CE_MagazineFed
 
         public PawnWeaponAmmoConfig GetOrCreateConfig(AmmoSetDef ammoSet, int capacity, bool isSingleLoad, AmmoDef defaultAmmo = null, int? initialMagCountOverride = null)
         {
-            var existing = GetConfig(ammoSet, capacity, isSingleLoad);
+            AmmoSetDef canonical = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
+            var existing = GetConfig(canonical, capacity, isSingleLoad);
             if (existing != null) return existing;
 
             int initMags = isSingleLoad ? 1 : (initialMagCountOverride ?? (CE_MagazineFedMod.Settings?.defaultMagCount ?? 4));
-            var created = new PawnWeaponAmmoConfig(ammoSet, capacity, isSingleLoad, defaultAmmo, initMags);
+            var created = new PawnWeaponAmmoConfig(canonical, capacity, isSingleLoad, defaultAmmo, initMags);
             configs.Add(created);
             return created;
         }
@@ -418,6 +424,17 @@ namespace CE_MagazineFed
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 configs.RemoveAll(c => c == null || c.ammoSet == null);
+                // Deduplicate any legacy configs that now share a canonical oneAmmoHolder AmmoSetDef
+                var deduped = new List<PawnWeaponAmmoConfig>(configs.Count);
+                for (int i = 0; i < configs.Count; i++)
+                {
+                    var cfg = configs[i];
+                    if (!deduped.Any(d => d.Matches(cfg.ammoSet, cfg.capacity, cfg.isSingleLoad)))
+                    {
+                        deduped.Add(cfg);
+                    }
+                }
+                configs = deduped;
             }
         }
     }

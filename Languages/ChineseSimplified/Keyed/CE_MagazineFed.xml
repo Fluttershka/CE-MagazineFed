@@ -164,11 +164,9 @@
   <CEMF_UI_PlanBar>目标方案预览：</CEMF_UI_PlanBar>
   <CEMF_UI_FillAll>全填当前弹种</CEMF_UI_FillAll>
   <CEMF_UI_ReverseOrder>反转顺序</CEMF_UI_ReverseOrder>
-  <CEMF_UI_Presets>预设库</CEMF_UI_Presets>
   <CEMF_UI_SavePreset>保存为预设</CEMF_UI_SavePreset>
   <CEMF_UI_LoadPreset>加载预设</CEMF_UI_LoadPreset>
   <CEMF_UI_NoPresets>当前口径暂无已保存预设</CEMF_UI_NoPresets>
-  <CEMF_UI_DeletePreset>删除</CEMF_UI_DeletePreset>
   <CEMF_UI_PresetSaved>已保存预设：{0}</CEMF_UI_PresetSaved>
   <CEMF_UI_SegmentBuilder>快捷分段 / 循环编排</CEMF_UI_SegmentBuilder>
   <CEMF_UI_AddSegment>+ 添加弹段</CEMF_UI_AddSegment>
@@ -180,6 +178,5 @@
   <CEMF_UI_EnterPresetName>输入预设名称：</CEMF_UI_EnterPresetName>
   <CEMF_UI_Confirm>确定</CEMF_UI_Confirm>
   <CEMF_UI_Cancel>取消</CEMF_UI_Cancel>
-  <CEMF_UI_InventoryButton>管理弹匣方案</CEMF_UI_InventoryButton>
   <CEMF_UI_SummaryNeed>本武器全部方案共需：{0}</CEMF_UI_SummaryNeed>
 </LanguageData>

@@ -164,11 +164,9 @@
   <CEMF_UI_PlanBar>Planned Order:</CEMF_UI_PlanBar>
   <CEMF_UI_FillAll>Fill All with Selected</CEMF_UI_FillAll>
   <CEMF_UI_ReverseOrder>Reverse Order</CEMF_UI_ReverseOrder>
-  <CEMF_UI_Presets>Presets</CEMF_UI_Presets>
   <CEMF_UI_SavePreset>Save Preset</CEMF_UI_SavePreset>
   <CEMF_UI_LoadPreset>Load Preset</CEMF_UI_LoadPreset>
   <CEMF_UI_NoPresets>No saved presets for this caliber</CEMF_UI_NoPresets>
-  <CEMF_UI_DeletePreset>Del</CEMF_UI_DeletePreset>
   <CEMF_UI_PresetSaved>Preset saved: {0}</CEMF_UI_PresetSaved>
   <CEMF_UI_SegmentBuilder>Quick Segment / Cyclic Pattern Builder</CEMF_UI_SegmentBuilder>
   <CEMF_UI_AddSegment>+ Add Block</CEMF_UI_AddSegment>
@@ -180,6 +178,5 @@
   <CEMF_UI_EnterPresetName>Enter preset name:</CEMF_UI_EnterPresetName>
   <CEMF_UI_Confirm>OK</CEMF_UI_Confirm>
   <CEMF_UI_Cancel>Cancel</CEMF_UI_Cancel>
-  <CEMF_UI_InventoryButton>Manage Magazines</CEMF_UI_InventoryButton>
   <CEMF_UI_SummaryNeed>Total ammo needed for all plans: {0}</CEMF_UI_SummaryNeed>
 </LanguageData>

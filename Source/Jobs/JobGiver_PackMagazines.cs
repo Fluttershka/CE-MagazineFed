@@ -149,7 +149,7 @@ namespace CE_MagazineFed
                     for (int w = 0; w < weapons.Count; w++)
                     {
                         var wCa = weapons[w].TryGetComp<CompAmmoUser>();
-                        if (!MagazineUtility.IsMagazineFedWeapon(wCa) || wCa.CurAmmoSet != cfg.ammoSet || wCa.MagSize != cfg.capacity) continue;
+                        if (!MagazineUtility.IsMagazineFedWeapon(wCa) || !MagazineUtility.AreAmmoSetsEquivalent(wCa.CurAmmoSet, cfg.ammoSet) || wCa.MagSize != cfg.capacity) continue;
                         var wCm = weapons[w].TryGetComp<CompWeaponMagazine>();
                         if (wCm != null && wCm.hasInsertedMagazine)
                         {
@@ -315,7 +315,7 @@ namespace CE_MagazineFed
                     for (int w = 0; w < weapons.Count; w++)
                     {
                         var wCa = weapons[w].TryGetComp<CompAmmoUser>();
-                        if (!MagazineUtility.IsMagazineFedWeapon(wCa) || wCa.CurAmmoSet != cfg.ammoSet || wCa.MagSize != cfg.capacity) continue;
+                        if (!MagazineUtility.IsMagazineFedWeapon(wCa) || !MagazineUtility.AreAmmoSetsEquivalent(wCa.CurAmmoSet, cfg.ammoSet) || wCa.MagSize != cfg.capacity) continue;
 
                         var wCm = weapons[w].TryGetComp<CompWeaponMagazine>();
                         if (wCm != null && wCm.hasInsertedMagazine)

@@ -171,14 +171,14 @@ namespace CE_MagazineFed
         public List<AmmoPlanPreset> GetPresetsFor(AmmoSetDef ammoSet)
         {
             if (presets == null) presets = new List<AmmoPlanPreset>();
-            return presets.Where(p => p?.plan != null && p.plan.ammoSet == ammoSet).ToList();
+            return presets.Where(p => p?.plan != null && MagazineUtility.AreAmmoSetsEquivalent(p.plan.ammoSet, ammoSet)).ToList();
         }
 
         public void SavePreset(string name, AmmoPlan plan)
         {
             if (string.IsNullOrWhiteSpace(name) || plan == null) return;
             if (presets == null) presets = new List<AmmoPlanPreset>();
-            presets.RemoveAll(p => p != null && p.name == name && p.plan?.ammoSet == plan.ammoSet);
+            presets.RemoveAll(p => p != null && p.name == name && MagazineUtility.AreAmmoSetsEquivalent(p.plan?.ammoSet, plan.ammoSet));
             presets.Add(new AmmoPlanPreset(name.Trim(), plan));
         }
 
@@ -212,7 +212,7 @@ namespace CE_MagazineFed
                 var w = weapons[i];
                 var ca = w.TryGetComp<CompAmmoUser>();
                 var cm = w.TryGetComp<CompWeaponMagazine>();
-                if (MagazineUtility.IsMagazineFedWeapon(ca) && ca.CurAmmoSet == config.ammoSet && ca.MagSize == config.capacity)
+                if (MagazineUtility.IsMagazineFedWeapon(ca) && MagazineUtility.AreAmmoSetsEquivalent(ca.CurAmmoSet, config.ammoSet) && ca.MagSize == config.capacity)
                 {
                     if (firstMatchingWeaponDef == null)
                     {
@@ -228,7 +228,7 @@ namespace CE_MagazineFed
                     }
                 }
                 else if (cm != null && cm.hasStoredBarrelState && cm.storedHasInsertedMagazine
-                    && cm.storedInsertedMagAmmoSet == config.ammoSet && cm.storedInsertedMagCapacity == config.capacity)
+                    && MagazineUtility.AreAmmoSetsEquivalent(cm.storedInsertedMagAmmoSet, config.ammoSet) && cm.storedInsertedMagCapacity == config.capacity)
                 {
                     storedInactiveInsertedCount++;
                     if (cm.storedInsertedMagPlanIndex >= 0 && cm.storedInsertedMagPlanIndex < config.targetTotalMags)
@@ -434,7 +434,7 @@ namespace CE_MagazineFed
                         for (int k = 0; k < weapons.Count; k++)
                         {
                             var kCa = weapons[k].TryGetComp<CompAmmoUser>();
-                            if (!MagazineUtility.IsMagazineFedWeapon(kCa) || kCa.CurAmmoSet != config.ammoSet || kCa.MagSize != config.capacity) continue;
+                            if (!MagazineUtility.IsMagazineFedWeapon(kCa) || !MagazineUtility.AreAmmoSetsEquivalent(kCa.CurAmmoSet, config.ammoSet) || kCa.MagSize != config.capacity) continue;
                             var kCm = weapons[k].TryGetComp<CompWeaponMagazine>();
                             if (kCm != null && kCm.hasInsertedMagazine)
                             {

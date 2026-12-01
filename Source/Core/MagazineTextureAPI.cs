@@ -335,45 +335,63 @@ namespace CE_MagazineFed
                 }
             }
 
-            // 5. Runtime AmmoSetDef registry (exact capacity first, then general)
+            // 5. Runtime AmmoSetDef registry (exact capacity first, then general; also falls back to canonical oneAmmoHolder AmmoSetDef)
             if (ammoSet != null)
             {
-                lock (RegistryLock)
+                AmmoSetDef canonicalSet = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
+                if (TryResolveAmmoSetVisual(ammoSet, capacity, isEmpty, out visual))
                 {
-                    if (AmmoSetCapacityRegistry.TryGetValue(new AmmoSetCapacityKey(ammoSet, capacity), out visual)
-                        && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
-                    {
-                        return true;
-                    }
-                    if (!string.IsNullOrEmpty(ammoSet.defName)
-                        && AmmoSetNameCapacityRegistry.TryGetValue(new AmmoSetNameCapacityKey(ammoSet.defName, capacity), out visual)
-                        && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
-                    {
-                        return true;
-                    }
-                    if (AmmoSetRegistry.TryGetValue(ammoSet, out visual)
-                        && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
-                    {
-                        return true;
-                    }
-                    if (!string.IsNullOrEmpty(ammoSet.defName)
-                        && AmmoSetNameRegistry.TryGetValue(ammoSet.defName, out visual)
-                        && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
-                    {
-                        return true;
-                    }
+                    return true;
                 }
-
-                // 6. AmmoSetDef XML MagazineTextureExtension
-                var ammoTexExt = ammoSet.GetModExtension<MagazineTextureExtension>();
-                if (ammoTexExt != null && ammoTexExt.TryResolveVisual(capacity, isEmpty, out visual)
-                    && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
+                if (canonicalSet != null && canonicalSet != ammoSet
+                    && TryResolveAmmoSetVisual(canonicalSet, capacity, isEmpty, out visual))
                 {
                     return true;
                 }
             }
 
             visual = default;
+            return false;
+        }
+
+        private static bool TryResolveAmmoSetVisual(AmmoSetDef ammoSet, int capacity, bool isEmpty, out MagazineVisualInfo visual)
+        {
+            visual = default;
+            if (ammoSet == null) return false;
+
+            lock (RegistryLock)
+            {
+                if (AmmoSetCapacityRegistry.TryGetValue(new AmmoSetCapacityKey(ammoSet, capacity), out visual)
+                    && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
+                {
+                    return true;
+                }
+                if (!string.IsNullOrEmpty(ammoSet.defName)
+                    && AmmoSetNameCapacityRegistry.TryGetValue(new AmmoSetNameCapacityKey(ammoSet.defName, capacity), out visual)
+                    && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
+                {
+                    return true;
+                }
+                if (AmmoSetRegistry.TryGetValue(ammoSet, out visual)
+                    && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
+                {
+                    return true;
+                }
+                if (!string.IsNullOrEmpty(ammoSet.defName)
+                    && AmmoSetNameRegistry.TryGetValue(ammoSet.defName, out visual)
+                    && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
+                {
+                    return true;
+                }
+            }
+
+            // 6. AmmoSetDef XML MagazineTextureExtension
+            var ammoTexExt = ammoSet.GetModExtension<MagazineTextureExtension>();
+            if (ammoTexExt != null && ammoTexExt.TryResolveVisual(capacity, isEmpty, out visual)
+                && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
+            {
+                return true;
+            }
             return false;
         }
 

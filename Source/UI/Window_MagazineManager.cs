@@ -56,7 +56,9 @@ namespace CE_MagazineFed
 
             selectedPawn = initialPawn;
             selectedWeapon = initialWeapon;
-            selectedIsUnderBarrel = initialWeapon != null && MagazineUtility.IsUsingUnderBarrel(initialWeapon);
+            selectedIsUnderBarrel = initialWeapon != null
+                && MagazineUtility.IsUsingUnderBarrel(initialWeapon)
+                && !MagazineUtility.IsSharedAmmoHolderUnderBarrel(initialWeapon.def);
             EnsureValidSelection();
         }
 
@@ -95,7 +97,7 @@ namespace CE_MagazineFed
                     var mainMode = MagazineUtility.GetEffectiveBarrelFeedMode(w.def, isUnderBarrel: false);
                     if (mainMode == WeaponFeedModeOverride.MagazineFed || mainMode == WeaponFeedModeOverride.SingleLoad)
                     {
-                        bool currentlyMain = !MagazineUtility.IsUsingUnderBarrel(w);
+                        bool currentlyMain = !MagazineUtility.IsUsingUnderBarrel(w) || MagazineUtility.IsSharedAmmoHolderUnderBarrel(w.def);
                         AmmoDef defAmmo = (currentlyMain ? (ca.CurrentAmmo ?? ca.SelectedAmmo) : null)
                             ?? mainProps.ammoSet?.ammoTypes?.FirstOrDefault()?.ammo;
                         targets.Add(new ManagedBarrelTarget
@@ -649,7 +651,7 @@ namespace CE_MagazineFed
             {
                 clipboardPlan = config.GetPlan(selectedMagIndex).Clone();
             }
-            bool canPaste = clipboardPlan != null && clipboardPlan.ammoSet == config.ammoSet;
+            bool canPaste = clipboardPlan != null && MagazineUtility.AreAmmoSetsEquivalent(clipboardPlan.ammoSet, config.ammoSet);
             GUI.color = canPaste ? Color.white : new Color(0.55f, 0.55f, 0.55f);
             if (Widgets.ButtonText(new Rect(rect.x + 12f + halfW, bY, halfW, 28f), "CEMF_UI_PastePlan".Translate()) && canPaste)
             {
@@ -719,23 +721,7 @@ namespace CE_MagazineFed
             y += 20f;
             Text.Font = GameFont.Tiny;
             GUI.color = new Color(0.75f, 0.82f, 0.88f);
-            string summary;
-            if (barrelRounds.Count == 0)
-            {
-                summary = "CEMF_MagEmpty".Translate();
-            }
-            else
-            {
-                var dict = new Dictionary<AmmoDef, int>();
-                for (int i = 0; i < barrelRounds.Count; i++)
-                {
-                    var ad = barrelRounds[i];
-                    if (ad == null) continue;
-                    dict[ad] = dict.TryGetValue(ad, out int cur) ? cur + 1 : 1;
-                }
-                summary = string.Join(", ", dict.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Value}x {MagazineUtility.GetShortAmmoLabel(kv.Key)}"));
-            }
-            Widgets.Label(new Rect(rect.x + pad, y, w, 40f), "CEMF_MagInspectContents".Translate(summary));
+            Widgets.Label(new Rect(rect.x + pad, y, w, 40f), "CEMF_MagInspectContents".Translate(CompWeaponMagazine.FormatRoundsBreakdown(barrelRounds)));
 
             GUI.color = Color.white;
             Text.Font = GameFont.Small;
@@ -1127,7 +1113,7 @@ namespace CE_MagazineFed
                 for (int w = 0; w < managedWeapons.Count; w++)
                 {
                     var ca = managedWeapons[w].TryGetComp<CompAmmoUser>();
-                    if (!MagazineUtility.IsMagazineFedWeapon(ca) || ca.CurAmmoSet != config.ammoSet || ca.MagSize != config.capacity) continue;
+                    if (!MagazineUtility.IsMagazineFedWeapon(ca) || !MagazineUtility.AreAmmoSetsEquivalent(ca.CurAmmoSet, config.ammoSet) || ca.MagSize != config.capacity) continue;
                     var cm = managedWeapons[w].TryGetComp<CompWeaponMagazine>();
                     if (cm != null && cm != selectedCompMag && cm.hasInsertedMagazine && cm.insertedMagPlanIndex == slotIndex)
                     {
@@ -1155,10 +1141,8 @@ namespace CE_MagazineFed
         {
             totalMass = 0f;
             totalBulk = 0f;
-            float emptyMass = Mathf.Clamp(0.05f + config.capacity * 0.004f, 0.06f, 0.65f);
-            float emptyShellBulk = Mathf.Clamp(0.12f + config.capacity * 0.009f, 0.15f, 1.8f);
-            float refAmmoBulk = config.ammoSet?.ammoTypes?.FirstOrDefault()?.ammo?.GetStatValueAbstract(CE_StatDefOf.Bulk) ?? 0.02f;
-            float fullMagBulk = emptyShellBulk + refAmmoBulk * config.capacity * 0.85f;
+            float emptyMass = MagazineUtility.EstimateEmptyMagazineMass(config.capacity);
+            float fullMagBulk = MagazineUtility.EstimateFullMagazineBulk(config.ammoSet, config.capacity);
 
             // Spare mags in inventory (targetTotalMags - 1) each occupy fixed full-magazine bulk
             totalMass += emptyMass * config.targetTotalMags;

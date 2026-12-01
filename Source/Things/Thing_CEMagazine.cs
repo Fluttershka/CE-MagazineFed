@@ -56,7 +56,7 @@ namespace CE_MagazineFed
         public static Thing_CEMagazine Create(AmmoSetDef ammoSet, int capacity, int planIndex = -1, ThingDef sourceWeaponDef = null)
         {
             var mag = (Thing_CEMagazine)ThingMaker.MakeThing(CEMF_DefOf.CEMF_Magazine);
-            mag.ammoSet = ammoSet;
+            mag.ammoSet = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
             mag.capacity = Math.Max(1, capacity);
             mag.rounds = new List<AmmoDef>(mag.capacity);
             mag.preferredPlanIndex = planIndex;
@@ -66,7 +66,7 @@ namespace CE_MagazineFed
 
         public bool Matches(AmmoSetDef set, int cap)
         {
-            return ammoSet == set && capacity == cap;
+            return MagazineUtility.AreAmmoSetsEquivalent(ammoSet, set) && capacity == cap;
         }
 
         public override Graphic Graphic

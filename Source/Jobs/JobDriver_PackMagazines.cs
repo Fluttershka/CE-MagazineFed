@@ -275,7 +275,7 @@ namespace CE_MagazineFed
             {
                 var ca = weapons[i].TryGetComp<CompAmmoUser>();
                 if (!MagazineUtility.IsMagazineFedWeapon(ca)) continue;
-                if (ca.CurAmmoSet != mag.ammoSet || ca.MagSize != mag.capacity) continue;
+                if (!MagazineUtility.AreAmmoSetsEquivalent(ca.CurAmmoSet, mag.ammoSet) || ca.MagSize != mag.capacity) continue;
                 var cfg = mgr.GetOrCreateConfig(pawn, ca);
                 if (cfg != null)
                 {

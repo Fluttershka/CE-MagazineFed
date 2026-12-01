@@ -27,6 +27,7 @@ namespace CE_MagazineFed
         private static readonly Dictionary<string, Color> CategoryColorCache = new Dictionary<string, Color>();
         private static readonly Dictionary<ThingDef, OriginalAmmoProps> OriginalAmmoPropsCache = new Dictionary<ThingDef, OriginalAmmoProps>();
         private static readonly Dictionary<AmmoSetDef, bool> PistolCaliberCache = new Dictionary<AmmoSetDef, bool>();
+        private static readonly Dictionary<AmmoSetDef, AmmoSetDef> SharedAmmoSetToCanonical = new Dictionary<AmmoSetDef, AmmoSetDef>();
 
         /// <summary>
         /// Returns true if the given CE AmmoSetDef represents a pistol / SMG / PDW caliber,
@@ -157,6 +158,93 @@ namespace CE_MagazineFed
             return ub != null && ub.usingUnderBarrel;
         }
 
+        /// <summary>
+        /// True when <paramref name="def"/> uses CE's <see cref="CompProperties_UnderBarrel"/> with
+        /// <c>oneAmmoHolder = true</c> (e.g. VWE Coilguns Standard/High-Power modes, Outer Rim Stun mode),
+        /// meaning both firing modes share a single physical magazine/ammo holder rather than two separate barrels.
+        /// </summary>
+        public static bool IsSharedAmmoHolderUnderBarrel(ThingDef def)
+        {
+            if (def == null) return false;
+            var ub = def.GetCompProperties<CompProperties_UnderBarrel>();
+            return ub != null && ub.oneAmmoHolder && ub.propsUnderBarrel != null;
+        }
+
+        /// <summary>
+        /// Maps a shared-magazine alternate-mode <see cref="AmmoSetDef"/> (e.g. <c>AmmoSet_6mmRailgun_GaussRifle_HP</c>)
+        /// to its canonical primary <see cref="AmmoSetDef"/> (<c>AmmoSet_6mmRailgun_GaussRifle</c>).
+        /// </summary>
+        public static AmmoSetDef GetCanonicalAmmoSet(AmmoSetDef set)
+        {
+            if (set == null) return null;
+            return SharedAmmoSetToCanonical.TryGetValue(set, out var canonical) ? canonical : set;
+        }
+
+        /// <summary>
+        /// True when two <see cref="AmmoSetDef"/>s represent the same physical magazine ammo pool
+        /// (identical reference, or linked via a CE <c>oneAmmoHolder = true</c> weapon with matching physical <see cref="AmmoDef"/>s).
+        /// </summary>
+        public static bool AreAmmoSetsEquivalent(AmmoSetDef a, AmmoSetDef b)
+        {
+            if (a == b) return true;
+            if (a == null || b == null) return false;
+            return GetCanonicalAmmoSet(a) == GetCanonicalAmmoSet(b);
+        }
+
+        private static bool HaveSamePhysicalAmmoDefs(AmmoSetDef a, AmmoSetDef b)
+        {
+            if (a?.ammoTypes == null || b?.ammoTypes == null) return false;
+            if (a.ammoTypes.Count == 0 || b.ammoTypes.Count == 0) return false;
+
+            var setA = new HashSet<AmmoDef>();
+            for (int i = 0; i < a.ammoTypes.Count; i++)
+            {
+                if (a.ammoTypes[i]?.ammo != null) setA.Add(a.ammoTypes[i].ammo);
+            }
+            var setB = new HashSet<AmmoDef>();
+            for (int i = 0; i < b.ammoTypes.Count; i++)
+            {
+                if (b.ammoTypes[i]?.ammo != null) setB.Add(b.ammoTypes[i].ammo);
+            }
+            return setA.Count > 0 && setA.SetEquals(setB);
+        }
+
+        /// <summary>
+        /// Scans all CE weapon definitions with <c>CompProperties_UnderBarrel.oneAmmoHolder = true</c>
+        /// and registers canonical equivalence between their primary and alternate-mode <see cref="AmmoSetDef"/>s
+        /// whenever both modes consume the exact same physical <see cref="AmmoDef"/>s.
+        /// </summary>
+        public static void BuildSharedAmmoSetMap()
+        {
+            SharedAmmoSetToCanonical.Clear();
+            foreach (ThingDef def in DefDatabase<ThingDef>.AllDefsListForReading)
+            {
+                var mainProps = def.GetCompProperties<CompProperties_AmmoUser>();
+                var ub = def.GetCompProperties<CompProperties_UnderBarrel>();
+                if (mainProps?.ammoSet == null || ub == null || !ub.oneAmmoHolder || ub.propsUnderBarrel?.ammoSet == null)
+                {
+                    continue;
+                }
+
+                AmmoSetDef mainSet = mainProps.ammoSet;
+                AmmoSetDef ubSet = ub.propsUnderBarrel.ammoSet;
+                if (mainSet == ubSet) continue;
+                if (!HaveSamePhysicalAmmoDefs(mainSet, ubSet)) continue;
+
+                // Resolve any transitive chain to a single stable canonical root
+                AmmoSetDef root = mainSet;
+                int guard = 0;
+                while (SharedAmmoSetToCanonical.TryGetValue(root, out var next) && next != root && guard++ < 8)
+                {
+                    root = next;
+                }
+                if (ubSet != root && !SharedAmmoSetToCanonical.ContainsKey(ubSet))
+                {
+                    SharedAmmoSetToCanonical[ubSet] = root;
+                }
+            }
+        }
+
         public static float RoundReloadSeconds(float value, float originalPositiveCheck)
         {
             if (originalPositiveCheck <= 0f) return 0f;
@@ -166,14 +254,20 @@ namespace CE_MagazineFed
 
         /// <summary>
         /// Snapshots untouched CE CompProperties_AmmoUser values for all ThingDefs and applies saved overrides
-        /// (including global reload speed multiplier). Must run at startup after all Defs and XML patches are loaded.
+        /// (including global reload speed multiplier and shared oneAmmoHolder AmmoSet equivalence).
+        /// Must run at startup after all Defs and XML patches are loaded.
         /// </summary>
         public static void CacheOriginalWeaponPropsAndApplyOverrides()
         {
+            BuildSharedAmmoSetMap();
             int overriddenCount = ApplyAllWeaponReloadOverrides();
             if (overriddenCount > 0)
             {
                 Log.Message($"[CE_MagazineFed] Applied feed mode & reload time overrides to {overriddenCount} weapon defs.");
+            }
+            if (SharedAmmoSetToCanonical.Count > 0)
+            {
+                Log.Message($"[CE_MagazineFed] Unified {SharedAmmoSetToCanonical.Count} shared oneAmmoHolder AmmoSetDef pairs.");
             }
         }
 
@@ -183,6 +277,10 @@ namespace CE_MagazineFed
         /// </summary>
         public static int ApplyAllWeaponReloadOverrides()
         {
+            if (SharedAmmoSetToCanonical.Count == 0)
+            {
+                BuildSharedAmmoSetMap();
+            }
             int overriddenCount = 0;
             foreach (ThingDef def in DefDatabase<ThingDef>.AllDefsListForReading)
             {
@@ -323,7 +421,29 @@ namespace CE_MagazineFed
                     float ubModeReload = orig.origUnderBarrelReloadTime;
                     bool ubModeModified = false;
 
-                    if (IsEligibleUnderBarrelDef(def, out _, out _))
+                    if (ubProps.oneAmmoHolder)
+                    {
+                        // Shared single-magazine multi-mode weapon (e.g. VWE Coilguns): keep alternate mode
+                        // synchronized with the main barrel's feed mode and reload time conversion.
+                        ubTargetOneAtATime = targetReloadOneAtATime;
+                        if (modeModified)
+                        {
+                            if (orig.origUnderBarrelReloadOneAtATime && !targetReloadOneAtATime)
+                            {
+                                ubModeReload = orig.origUnderBarrelReloadTime * Mathf.Max(1, orig.origUnderBarrelMagazineSize) * 0.9f;
+                            }
+                            else if (!orig.origUnderBarrelReloadOneAtATime && targetReloadOneAtATime)
+                            {
+                                ubModeReload = orig.origUnderBarrelReloadTime / Mathf.Max(1, orig.origUnderBarrelMagazineSize);
+                            }
+                            else
+                            {
+                                ubModeReload = modeReloadTime;
+                            }
+                            ubModeModified = true;
+                        }
+                    }
+                    else if (IsEligibleUnderBarrelDef(def, out _, out _))
                     {
                         var ubPlayerOv = CE_MagazineFedMod.Settings?.GetWeaponOverride(def, isUnderBarrel: true) ?? WeaponFeedModeOverride.Auto;
                         if (ubPlayerOv == WeaponFeedModeOverride.MagazineFed && orig.origUnderBarrelReloadOneAtATime)
@@ -792,7 +912,10 @@ namespace CE_MagazineFed
             if (def.weaponTags != null && def.weaponTags.Contains("TurretGun")) return false;
 
             var ub = def.GetCompProperties<CompProperties_UnderBarrel>();
-            ubProps = ub?.propsUnderBarrel;
+            // Shared oneAmmoHolder weapons (e.g. VWE Coilguns Standard/High-Power, Outer Rim Stun) use a single
+            // magazine across both modes, so they are managed under the main weapon entry instead of a separate [UB] entry.
+            if (ub == null || ub.oneAmmoHolder) return false;
+            ubProps = ub.propsUnderBarrel;
             if (ubProps == null || ubProps.ammoSet == null || ubProps.magazineSize <= 1) return false;
             if (ubProps.ammoSet.ammoTypes == null || ubProps.ammoSet.ammoTypes.Count == 0) return false;
 
@@ -855,7 +978,7 @@ namespace CE_MagazineFed
             }
 
             ThingDef weaponDef = compAmmo.parent?.def;
-            if (IsUsingUnderBarrel(compAmmo))
+            if (IsUsingUnderBarrel(compAmmo) && !IsSharedAmmoHolderUnderBarrel(weaponDef))
             {
                 return GetEffectiveBarrelFeedMode(weaponDef, isUnderBarrel: true);
             }
@@ -936,7 +1059,7 @@ namespace CE_MagazineFed
                     if (container[i] is ThingWithComps twc && twc != targetComp.parent)
                     {
                         var ca = twc.TryGetComp<CompAmmoUser>();
-                        if (ca != null && ca.UseAmmo && ca.CurAmmoSet == targetSet && !IsMagazineFedWeapon(ca))
+                        if (ca != null && ca.UseAmmo && AreAmmoSetsEquivalent(ca.CurAmmoSet, targetSet) && !IsMagazineFedWeapon(ca))
                         {
                             return false;
                         }

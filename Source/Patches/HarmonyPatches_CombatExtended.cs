@@ -791,7 +791,7 @@ namespace CE_MagazineFed
                 var otherCa = p.equipment?.Primary?.TryGetComp<CompAmmoUser>();
                 if (otherCa == null || result.Contains(otherCa)) continue;
                 if (!MagazineUtility.IsMagazineFedWeapon(otherCa)) continue;
-                if (otherCa.CurAmmoSet == primaryCa.CurAmmoSet && otherCa.MagSize == primaryCa.MagSize)
+                if (MagazineUtility.AreAmmoSetsEquivalent(otherCa.CurAmmoSet, primaryCa.CurAmmoSet) && otherCa.MagSize == primaryCa.MagSize)
                 {
                     result.Add(otherCa);
                 }
@@ -816,7 +816,7 @@ namespace CE_MagazineFed
                 var otherCa = p.equipment?.Primary?.TryGetComp<CompAmmoUser>();
                 if (otherCa == null || result.Contains(otherCa)) continue;
                 if (!MagazineUtility.IsSingleLoadMultiCapacityWeapon(otherCa)) continue;
-                if (otherCa.CurAmmoSet == primaryCa.CurAmmoSet)
+                if (MagazineUtility.AreAmmoSetsEquivalent(otherCa.CurAmmoSet, primaryCa.CurAmmoSet))
                 {
                     result.Add(otherCa);
                 }
