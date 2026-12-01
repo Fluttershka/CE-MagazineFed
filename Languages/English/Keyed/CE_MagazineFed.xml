@@ -32,7 +32,7 @@
   <CEMF_Settings_MoveWhileReloading_Always>Always Enabled (Standalone, works without CE - Move while reloading)</CEMF_Settings_MoveWhileReloading_Always>
   <CEMF_Settings_MoveWhileReloading_Disabled>Disabled (Always stand still)</CEMF_Settings_MoveWhileReloading_Disabled>
   <CEMF_Settings_MoveSpeedMode>Move Speed While Reloading / Packing</CEMF_Settings_MoveSpeedMode>
-  <CEMF_Settings_MoveSpeedMode_WeaponMass>Weapon Weight Formula (Same as CE - Move while reloading)</CEMF_Settings_MoveSpeedMode_WeaponMass>
+  <CEMF_Settings_MoveSpeedMode_WeaponMass>Weapon Weight Formula (Move Speed = 1 - Weapon Mass ÷ (Carry Capacity ÷ 2))</CEMF_Settings_MoveSpeedMode_WeaponMass>
   <CEMF_Settings_MoveSpeedMode_Fixed>Custom Fixed Move Speed Multiplier</CEMF_Settings_MoveSpeedMode_Fixed>
   <CEMF_Settings_FixedMoveSpeed>Move Speed Multiplier While Reloading / Packing: {0}%</CEMF_Settings_FixedMoveSpeed>
   <CEMF_Settings_TabGeneral>General Settings</CEMF_Settings_TabGeneral>
@@ -130,6 +130,7 @@
   <CEMF_UI_NoWeapon>No magazine-fed or multi-round single-load weapon equipped/carried.</CEMF_UI_NoWeapon>
   <CEMF_UI_Mode_MagFed>Mag-Fed</CEMF_UI_Mode_MagFed>
   <CEMF_UI_Mode_SingleLoad>Single-Load Tube</CEMF_UI_Mode_SingleLoad>
+  <CEMF_UI_UnderBarrelTag>UB</CEMF_UI_UnderBarrelTag>
   <CEMF_UI_PackNow>Pack Now</CEMF_UI_PackNow>
   <CEMF_UI_PackNowTip>Immediately order this colonist to pack and organize magazines according to their plan.</CEMF_UI_PackNowTip>
   <CEMF_UI_PackNowOrdered>Ordered {0} to pack magazines now.</CEMF_UI_PackNowOrdered>

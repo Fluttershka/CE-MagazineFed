@@ -154,6 +154,13 @@ namespace CE_MagazineFed
             return data.GetOrCreateConfig(compAmmo.CurAmmoSet, compAmmo.MagSize, isSingle, compAmmo.CurrentAmmo ?? compAmmo.SelectedAmmo, initialOverride);
         }
 
+        public PawnWeaponAmmoConfig GetOrCreateConfig(Pawn pawn, AmmoSetDef ammoSet, int capacity, bool isSingleLoad, AmmoDef defaultAmmo = null)
+        {
+            if (pawn == null || ammoSet == null || capacity <= 1) return null;
+            var data = GetOrCreatePawnData(pawn);
+            return data.GetOrCreateConfig(ammoSet, capacity, isSingleLoad, defaultAmmo ?? ammoSet.ammoTypes?.FirstOrDefault()?.ammo);
+        }
+
         public PawnWeaponAmmoConfig GetConfig(Pawn pawn, AmmoSetDef ammoSet, int capacity, bool isSingleLoad)
         {
             if (pawn == null || ammoSet == null) return null;
@@ -193,34 +200,50 @@ namespace CE_MagazineFed
             config.EnsurePlansMatchCount();
 
             // Gather all matching mag-fed weapons on this pawn that currently have an inserted magazine
+            // (also counts magazines seated in an inactive barrel of a CompUnderBarrel weapon so switching barrels doesn't spawn duplicates)
             var insertedComps = new List<CompWeaponMagazine>();
+            int storedInactiveInsertedCount = 0;
+            var storedInactiveSlots = new HashSet<int>();
             ThingDef firstMatchingWeaponDef = null;
             ThingDef customTexMatchingWeaponDef = null;
             var weapons = MagazineUtility.GetManagedWeapons(pawn);
             for (int i = 0; i < weapons.Count; i++)
             {
-                var ca = weapons[i].TryGetComp<CompAmmoUser>();
-                if (!MagazineUtility.IsMagazineFedWeapon(ca)) continue;
-                if (ca.CurAmmoSet == config.ammoSet && ca.MagSize == config.capacity)
+                var w = weapons[i];
+                var ca = w.TryGetComp<CompAmmoUser>();
+                var cm = w.TryGetComp<CompWeaponMagazine>();
+                if (MagazineUtility.IsMagazineFedWeapon(ca) && ca.CurAmmoSet == config.ammoSet && ca.MagSize == config.capacity)
                 {
                     if (firstMatchingWeaponDef == null)
                     {
-                        firstMatchingWeaponDef = weapons[i].def;
+                        firstMatchingWeaponDef = w.def;
                     }
-                    if (customTexMatchingWeaponDef == null && MagazineTextureAPI.HasCustomMagazineTexture(weapons[i].def, config.ammoSet, config.capacity))
+                    if (customTexMatchingWeaponDef == null && MagazineTextureAPI.HasCustomMagazineTexture(w.def, config.ammoSet, config.capacity))
                     {
-                        customTexMatchingWeaponDef = weapons[i].def;
+                        customTexMatchingWeaponDef = w.def;
                     }
-                    var cm = weapons[i].TryGetComp<CompWeaponMagazine>();
                     if (cm != null && cm.hasInsertedMagazine)
                     {
                         insertedComps.Add(cm);
                     }
                 }
+                else if (cm != null && cm.hasStoredBarrelState && cm.storedHasInsertedMagazine
+                    && cm.storedInsertedMagAmmoSet == config.ammoSet && cm.storedInsertedMagCapacity == config.capacity)
+                {
+                    storedInactiveInsertedCount++;
+                    if (cm.storedInsertedMagPlanIndex >= 0 && cm.storedInsertedMagPlanIndex < config.targetTotalMags)
+                    {
+                        storedInactiveSlots.Add(cm.storedInsertedMagPlanIndex);
+                    }
+                    if (firstMatchingWeaponDef == null)
+                    {
+                        firstMatchingWeaponDef = w.def;
+                    }
+                }
             }
             ThingDef provisionSourceWeaponDef = customTexMatchingWeaponDef ?? firstMatchingWeaponDef;
 
-            int insertedCount = insertedComps.Count;
+            int insertedCount = insertedComps.Count + storedInactiveInsertedCount;
             if (config.targetTotalMags < insertedCount)
             {
                 config.targetTotalMags = insertedCount;
@@ -228,7 +251,7 @@ namespace CE_MagazineFed
             }
 
             // Normalize unique plan slot indices across all inserted magazines first
-            var usedIndices = new HashSet<int>();
+            var usedIndices = new HashSet<int>(storedInactiveSlots);
             for (int i = 0; i < insertedComps.Count; i++)
             {
                 int idx = insertedComps[i].insertedMagPlanIndex;

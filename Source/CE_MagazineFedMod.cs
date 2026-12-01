@@ -82,23 +82,26 @@ namespace CE_MagazineFed
         public float EffectiveFixedMoveSpeed => Mathf.Clamp(Mathf.Round(fixedMoveWhileReloadSpeed * 20f) / 20f, 0.20f, 1.00f);
         public float EffectiveReloadSpeedMultiplier => Mathf.Clamp((float)Math.Round(reloadSpeedMultiplier, 1, MidpointRounding.AwayFromZero), 0.5f, 3.0f);
 
-        public WeaponFeedModeOverride GetWeaponOverride(ThingDef def)
+        public WeaponFeedModeOverride GetWeaponOverride(ThingDef def, bool isUnderBarrel = false)
         {
             if (def == null || weaponFeedOverrides == null) return WeaponFeedModeOverride.Auto;
-            return weaponFeedOverrides.TryGetValue(def.defName, out var mode) ? mode : WeaponFeedModeOverride.Auto;
+            string key = MagazineUtility.GetWeaponOverrideKey(def, isUnderBarrel);
+            return key != null && weaponFeedOverrides.TryGetValue(key, out var mode) ? mode : WeaponFeedModeOverride.Auto;
         }
 
-        public void SetWeaponOverride(ThingDef def, WeaponFeedModeOverride mode)
+        public void SetWeaponOverride(ThingDef def, WeaponFeedModeOverride mode, bool isUnderBarrel = false)
         {
             if (def == null) return;
             if (weaponFeedOverrides == null) weaponFeedOverrides = new Dictionary<string, WeaponFeedModeOverride>();
+            string key = MagazineUtility.GetWeaponOverrideKey(def, isUnderBarrel);
+            if (string.IsNullOrEmpty(key)) return;
             if (mode == WeaponFeedModeOverride.Auto)
             {
-                weaponFeedOverrides.Remove(def.defName);
+                weaponFeedOverrides.Remove(key);
             }
             else
             {
-                weaponFeedOverrides[def.defName] = mode;
+                weaponFeedOverrides[key] = mode;
             }
             MagazineUtility.ApplyWeaponFeedOverride(def);
         }
@@ -158,6 +161,7 @@ namespace CE_MagazineFed
         private struct WeaponEntry
         {
             public ThingDef def;
+            public bool isUnderBarrel;
             public string modName;
             public string searchBlob;
             public int magSize;
@@ -188,36 +192,60 @@ namespace CE_MagazineFed
             if (cachedWeapons != null) return;
             cachedWeapons = new List<WeaponEntry>();
             var modCounts = new Dictionary<string, int>();
+            string ubTag = "CEMF_UI_UnderBarrelTag".Translate().RawText;
 
             foreach (ThingDef def in DefDatabase<ThingDef>.AllDefsListForReading)
             {
-                if (!MagazineUtility.IsEligibleWeaponDef(def, out var props, out var defMode)) continue;
-
                 string modName = def.modContentPack?.Name ?? "Core";
-                string cal = props.ammoSet != null ? props.ammoSet.LabelCap.RawText : "";
                 string label = def.LabelCap.RawText ?? def.defName;
 
-                MagazineUtility.GetDefaultFeedMode(def, out bool fromXml);
-                cachedWeapons.Add(new WeaponEntry
+                if (MagazineUtility.IsEligibleWeaponDef(def, out var props, out var defMode))
                 {
-                    def = def,
-                    modName = modName,
-                    searchBlob = (label + " " + def.defName + " " + cal + " " + modName).ToLowerInvariant(),
-                    magSize = props.magazineSize,
-                    caliberLabel = cal,
-                    defaultMode = defMode,
-                    defaultFromXml = fromXml
-                });
+                    string cal = props.ammoSet != null ? props.ammoSet.LabelCap.RawText : "";
+                    MagazineUtility.GetDefaultFeedMode(def, out bool fromXml);
+                    cachedWeapons.Add(new WeaponEntry
+                    {
+                        def = def,
+                        isUnderBarrel = false,
+                        modName = modName,
+                        searchBlob = (label + " " + def.defName + " " + cal + " " + modName).ToLowerInvariant(),
+                        magSize = props.magazineSize,
+                        caliberLabel = cal,
+                        defaultMode = defMode,
+                        defaultFromXml = fromXml
+                    });
 
-                if (modCounts.TryGetValue(modName, out int c)) modCounts[modName] = c + 1;
-                else modCounts[modName] = 1;
+                    if (modCounts.TryGetValue(modName, out int c)) modCounts[modName] = c + 1;
+                    else modCounts[modName] = 1;
+                }
+
+                if (MagazineUtility.IsEligibleUnderBarrelDef(def, out var ubProps, out var ubDefMode))
+                {
+                    string ubCal = ubProps.ammoSet != null ? ubProps.ammoSet.LabelCap.RawText : "";
+                    cachedWeapons.Add(new WeaponEntry
+                    {
+                        def = def,
+                        isUnderBarrel = true,
+                        modName = modName,
+                        searchBlob = (label + " " + ubTag + " underbarrel ub " + def.defName + " " + ubCal + " " + modName).ToLowerInvariant(),
+                        magSize = ubProps.magazineSize,
+                        caliberLabel = ubCal,
+                        defaultMode = ubDefMode,
+                        defaultFromXml = false
+                    });
+
+                    if (modCounts.TryGetValue(modName, out int c2)) modCounts[modName] = c2 + 1;
+                    else modCounts[modName] = 1;
+                }
             }
 
             cachedWeapons.Sort((a, b) =>
             {
                 int cmp = string.Compare(a.modName, b.modName, StringComparison.OrdinalIgnoreCase);
                 if (cmp != 0) return cmp;
-                return string.Compare(a.def.label ?? a.def.defName, b.def.label ?? b.def.defName, StringComparison.OrdinalIgnoreCase);
+                int nameCmp = string.Compare(a.def.label ?? a.def.defName, b.def.label ?? b.def.defName, StringComparison.OrdinalIgnoreCase);
+                if (nameCmp != 0) return nameCmp;
+                return a.isUnderBarrel.CompareTo(b.isUnderBarrel);
             });
 
             cachedModSources = modCounts
@@ -469,7 +497,7 @@ namespace CE_MagazineFed
             for (int i = 0; i < cachedWeapons.Count; i++)
             {
                 var w = cachedWeapons[i];
-                var ov = Settings.GetWeaponOverride(w.def);
+                var ov = Settings.GetWeaponOverride(w.def, w.isUnderBarrel);
                 var eff = ov == WeaponFeedModeOverride.Auto ? w.defaultMode : ov;
 
                 if (selectedModFilter == "__MODIFIED__")
@@ -500,19 +528,19 @@ namespace CE_MagazineFed
             float bx = inRect.xMax - batchW * 4f - 18f;
             if (Widgets.ButtonText(new Rect(bx, y, batchW, 24f), "CEMF_Settings_BatchAuto".Translate()))
             {
-                for (int i = 0; i < filtered.Count; i++) Settings.SetWeaponOverride(filtered[i].def, WeaponFeedModeOverride.Auto);
+                for (int i = 0; i < filtered.Count; i++) Settings.SetWeaponOverride(filtered[i].def, WeaponFeedModeOverride.Auto, filtered[i].isUnderBarrel);
             }
             if (Widgets.ButtonText(new Rect(bx + (batchW + 6f), y, batchW, 24f), "CEMF_Settings_BatchMagFed".Translate()))
             {
-                for (int i = 0; i < filtered.Count; i++) Settings.SetWeaponOverride(filtered[i].def, WeaponFeedModeOverride.MagazineFed);
+                for (int i = 0; i < filtered.Count; i++) Settings.SetWeaponOverride(filtered[i].def, WeaponFeedModeOverride.MagazineFed, filtered[i].isUnderBarrel);
             }
             if (Widgets.ButtonText(new Rect(bx + (batchW + 6f) * 2f, y, batchW, 24f), "CEMF_Settings_BatchSingleLoad".Translate()))
             {
-                for (int i = 0; i < filtered.Count; i++) Settings.SetWeaponOverride(filtered[i].def, WeaponFeedModeOverride.SingleLoad);
+                for (int i = 0; i < filtered.Count; i++) Settings.SetWeaponOverride(filtered[i].def, WeaponFeedModeOverride.SingleLoad, filtered[i].isUnderBarrel);
             }
             if (Widgets.ButtonText(new Rect(bx + (batchW + 6f) * 3f, y, batchW, 24f), "CEMF_Settings_BatchVanilla".Translate()))
             {
-                for (int i = 0; i < filtered.Count; i++) Settings.SetWeaponOverride(filtered[i].def, WeaponFeedModeOverride.VanillaCE);
+                for (int i = 0; i < filtered.Count; i++) Settings.SetWeaponOverride(filtered[i].def, WeaponFeedModeOverride.VanillaCE, filtered[i].isUnderBarrel);
             }
             Text.Font = GameFont.Small;
             y += 30f;
@@ -529,6 +557,7 @@ namespace CE_MagazineFed
 
             float minVisY = weaponListScroll.y - rowH;
             float maxVisY = weaponListScroll.y + listOuter.height + rowH;
+            string ubTag = "CEMF_UI_UnderBarrelTag".Translate().RawText;
 
             for (int i = 0; i < filtered.Count; i++)
             {
@@ -536,7 +565,7 @@ namespace CE_MagazineFed
                 if (rowY < minVisY || rowY > maxVisY) continue;
 
                 var entry = filtered[i];
-                var ov = Settings.GetWeaponOverride(entry.def);
+                var ov = Settings.GetWeaponOverride(entry.def, entry.isUnderBarrel);
                 var eff = ov == WeaponFeedModeOverride.Auto ? entry.defaultMode : ov;
 
                 Rect row = new Rect(2f, rowY, viewRect.width - 4f, rowH);
@@ -560,14 +589,30 @@ namespace CE_MagazineFed
                 // Weapon Name & Meta on left
                 float infoW = btnStartX - (row.x + 44f) - 6f;
                 Text.Font = GameFont.Small;
-                GUI.color = Color.white;
-                Widgets.Label(new Rect(row.x + 44f, row.y + 1f, infoW, 20f), entry.def.LabelCap);
+                GUI.color = entry.isUnderBarrel ? new Color(0.84f, 0.92f, 1.0f) : Color.white;
+                string displayLabel = entry.isUnderBarrel
+                    ? $"{entry.def.LabelCap.RawText} [{ubTag}]"
+                    : entry.def.LabelCap.RawText;
+                Widgets.Label(new Rect(row.x + 44f, row.y + 1f, infoW, 20f), displayLabel);
 
                 Text.Font = GameFont.Tiny;
                 GUI.color = new Color(0.66f, 0.70f, 0.76f);
-                var liveProps = entry.def.GetCompProperties<CompProperties_AmmoUser>();
-                float curReload = liveProps?.reloadTime ?? 0f;
-                float origReload = MagazineUtility.TryGetOriginalAmmoProps(entry.def, out var origProps) ? origProps.reloadTime : curReload;
+                float curReload;
+                float origReload;
+                if (entry.isUnderBarrel)
+                {
+                    var liveUb = entry.def.GetCompProperties<CompProperties_UnderBarrel>()?.propsUnderBarrel;
+                    curReload = liveUb?.reloadTime ?? 0f;
+                    origReload = MagazineUtility.TryGetOriginalAmmoProps(entry.def, out var origProps) && origProps.hasUnderBarrel
+                        ? origProps.origUnderBarrelReloadTime
+                        : curReload;
+                }
+                else
+                {
+                    var liveProps = entry.def.GetCompProperties<CompProperties_AmmoUser>();
+                    curReload = liveProps?.reloadTime ?? 0f;
+                    origReload = MagazineUtility.TryGetOriginalAmmoProps(entry.def, out var origProps) ? origProps.reloadTime : curReload;
+                }
                 bool reloadChanged = Math.Abs(curReload - origReload) > 0.005f;
                 string reloadStr = reloadChanged
                     ? $"{origReload:0.##}s → {curReload:0.0}s"
@@ -579,35 +624,36 @@ namespace CE_MagazineFed
                 string defaultLabel = entry.defaultFromXml
                     ? $"{GetModeLabel(entry.defaultMode)} (XML)"
                     : GetModeLabel(entry.defaultMode);
+                string keyId = MagazineUtility.GetWeaponOverrideKey(entry.def, entry.isUnderBarrel);
                 TooltipHandler.TipRegion(new Rect(row.x + 6f, row.y, infoW + 38f, row.height),
-                    $"{entry.def.LabelCap} ({entry.def.defName})\nMod: {entry.modName}\n{entry.caliberLabel} × {entry.magSize}\n{"CEMF_Settings_DefaultModeTip".Translate(defaultLabel)}\n{"CEMF_Settings_ReloadTimeTip".Translate(reloadStr)}");
+                    $"{displayLabel} ({keyId})\nMod: {entry.modName}\n{entry.caliberLabel} × {entry.magSize}\n{"CEMF_Settings_DefaultModeTip".Translate(defaultLabel)}\n{"CEMF_Settings_ReloadTimeTip".Translate(reloadStr)}");
 
                 // 4 segmented buttons: Auto | MagFed | SingleLoad | Vanilla
                 float by = row.y + 5f;
                 float bh = 26f;
                 DrawModeButton(new Rect(btnStartX, by, btnAutoW, bh), "CEMF_FeedMode_Auto".Translate(),
                     ov == WeaponFeedModeOverride.Auto, new Color(0.32f, 0.36f, 0.42f),
-                    () => Settings.SetWeaponOverride(entry.def, WeaponFeedModeOverride.Auto));
+                    () => Settings.SetWeaponOverride(entry.def, WeaponFeedModeOverride.Auto, entry.isUnderBarrel));
 
                 float x1 = btnStartX + btnAutoW + gap;
                 DrawModeButton(new Rect(x1, by, btnModeW, bh), "CEMF_FeedMode_MagFed".Translate(),
                     eff == WeaponFeedModeOverride.MagazineFed && ov != WeaponFeedModeOverride.Auto,
                     ov == WeaponFeedModeOverride.Auto && eff == WeaponFeedModeOverride.MagazineFed ? new Color(0.42f, 0.34f, 0.18f) : new Color(0.68f, 0.48f, 0.14f),
-                    () => Settings.SetWeaponOverride(entry.def, WeaponFeedModeOverride.MagazineFed),
+                    () => Settings.SetWeaponOverride(entry.def, WeaponFeedModeOverride.MagazineFed, entry.isUnderBarrel),
                     ov == WeaponFeedModeOverride.Auto && eff == WeaponFeedModeOverride.MagazineFed);
 
                 float x2 = x1 + btnModeW + gap;
                 DrawModeButton(new Rect(x2, by, btnModeW, bh), "CEMF_FeedMode_SingleLoad".Translate(),
                     eff == WeaponFeedModeOverride.SingleLoad && ov != WeaponFeedModeOverride.Auto,
                     ov == WeaponFeedModeOverride.Auto && eff == WeaponFeedModeOverride.SingleLoad ? new Color(0.16f, 0.36f, 0.40f) : new Color(0.18f, 0.56f, 0.62f),
-                    () => Settings.SetWeaponOverride(entry.def, WeaponFeedModeOverride.SingleLoad),
+                    () => Settings.SetWeaponOverride(entry.def, WeaponFeedModeOverride.SingleLoad, entry.isUnderBarrel),
                     ov == WeaponFeedModeOverride.Auto && eff == WeaponFeedModeOverride.SingleLoad);
 
                 float x3 = x2 + btnModeW + gap;
                 DrawModeButton(new Rect(x3, by, btnModeW, bh), "CEMF_FeedMode_VanillaCE".Translate(),
                     ov == WeaponFeedModeOverride.VanillaCE,
                     ov == WeaponFeedModeOverride.Auto && eff == WeaponFeedModeOverride.VanillaCE ? new Color(0.34f, 0.24f, 0.24f) : new Color(0.45f, 0.30f, 0.30f),
-                    () => Settings.SetWeaponOverride(entry.def, WeaponFeedModeOverride.VanillaCE),
+                    () => Settings.SetWeaponOverride(entry.def, WeaponFeedModeOverride.VanillaCE, entry.isUnderBarrel),
                     ov == WeaponFeedModeOverride.Auto && eff == WeaponFeedModeOverride.VanillaCE);
 
                 Text.Font = GameFont.Small;

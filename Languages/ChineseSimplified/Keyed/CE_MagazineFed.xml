@@ -32,7 +32,7 @@
   <CEMF_Settings_MoveWhileReloading_Always>独立开启（无需安装 CE - Move while reloading，1.6/1.7 通用）</CEMF_Settings_MoveWhileReloading_Always>
   <CEMF_Settings_MoveWhileReloading_Disabled>关闭（始终原地站立操作）</CEMF_Settings_MoveWhileReloading_Disabled>
   <CEMF_Settings_MoveSpeedMode>换弹 / 压弹期间移动速度</CEMF_Settings_MoveSpeedMode>
-  <CEMF_Settings_MoveSpeedMode_WeaponMass>武器负重公式（与 CE - Move while reloading 完全一致）</CEMF_Settings_MoveSpeedMode_WeaponMass>
+  <CEMF_Settings_MoveSpeedMode_WeaponMass>武器负重公式（移速倍率 = 1 - 武器重量 ÷ (基础负重上限 ÷ 2)）</CEMF_Settings_MoveSpeedMode_WeaponMass>
   <CEMF_Settings_MoveSpeedMode_Fixed>自定义固定移速倍率</CEMF_Settings_MoveSpeedMode_Fixed>
   <CEMF_Settings_FixedMoveSpeed>换弹 / 压弹时移动速度倍率：{0}%</CEMF_Settings_FixedMoveSpeed>
   <CEMF_Settings_TabGeneral>常规设置</CEMF_Settings_TabGeneral>
@@ -130,6 +130,7 @@
   <CEMF_UI_NoWeapon>未携带需管理弹匣或弹仓的武器</CEMF_UI_NoWeapon>
   <CEMF_UI_Mode_MagFed>弹匣供弹</CEMF_UI_Mode_MagFed>
   <CEMF_UI_Mode_SingleLoad>单发弹仓</CEMF_UI_Mode_SingleLoad>
+  <CEMF_UI_UnderBarrelTag>下挂</CEMF_UI_UnderBarrelTag>
   <CEMF_UI_PackNow>立即压装弹匣</CEMF_UI_PackNow>
   <CEMF_UI_PackNowTip>立即指派该殖民者按当前方案整理并装填弹匣（或补充单发弹仓弹药）。</CEMF_UI_PackNowTip>
   <CEMF_UI_PackNowOrdered>已指派 {0} 立即开始压装弹匣。</CEMF_UI_PackNowOrdered>

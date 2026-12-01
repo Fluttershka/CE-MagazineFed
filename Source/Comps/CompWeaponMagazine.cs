@@ -56,6 +56,24 @@ namespace CE_MagazineFed
         public AmmoDef tempSingleLoadAmmo;
 
         /// <summary>
+        /// Isolated backup state for the inactive barrel on CE weapons with <see cref="CompUnderBarrel"/>.
+        /// Keeps the main barrel's mixed-ammo sequence, seated magazine shell, and manual preferences intact
+        /// while switched to the underbarrel (and vice versa).
+        /// </summary>
+        public bool hasStoredBarrelState = false;
+        public bool storedBarrelWasUnderBarrel = false;
+        public List<AmmoDef> storedLoadedRounds = new List<AmmoDef>();
+        public bool storedHasInsertedMagazine = true;
+        public int storedInsertedMagPlanIndex = 0;
+        public AmmoSetDef storedInsertedMagAmmoSet;
+        public int storedInsertedMagCapacity;
+        public ThingDef storedInsertedMagSourceWeaponDef;
+        public bool storedHasManualMagPref = false;
+        public List<AmmoDef> storedManualPrefAmmoDefs = new List<AmmoDef>();
+        public List<int> storedManualPrefAmmoCounts = new List<int>();
+        public AmmoDef storedTempSingleLoadAmmo;
+
+        /// <summary>
         /// Transient: specific magazine chosen by player from right-click menu to swap in next.
         /// </summary>
         [Unsaved]
@@ -443,6 +461,159 @@ namespace CE_MagazineFed
             return false;
         }
 
+        /// <summary>
+        /// Called right before CE's <see cref="CompUnderBarrel.SwitchToUB"/> or <c>SwithToB</c> swaps CompAmmoUser.props.
+        /// Saves the outgoing barrel's exact mixed-ammo sequence and seated magazine metadata into the inactive-barrel slot,
+        /// and restores the incoming barrel's previously saved state (if any).
+        /// </summary>
+        public void BeginBarrelSwitch(bool switchingToUnderBarrel, bool outgoingWillUnload = false)
+        {
+            SyncFromCompAmmo();
+
+            pendingSelectedMag = null;
+            pendingManualMagChoice = false;
+            pendingEjectOnly = false;
+            pendingPortLoadAmmo = null;
+
+            if (outgoingWillUnload)
+            {
+                loadedRounds?.Clear();
+            }
+
+            if (loadedRounds == null) loadedRounds = new List<AmmoDef>();
+            if (storedLoadedRounds == null) storedLoadedRounds = new List<AmmoDef>();
+            if (manualPrefAmmoDefs == null) manualPrefAmmoDefs = new List<AmmoDef>();
+            if (manualPrefAmmoCounts == null) manualPrefAmmoCounts = new List<int>();
+            if (storedManualPrefAmmoDefs == null) storedManualPrefAmmoDefs = new List<AmmoDef>();
+            if (storedManualPrefAmmoCounts == null) storedManualPrefAmmoCounts = new List<int>();
+
+            if (!hasStoredBarrelState)
+            {
+                // First switch: archive outgoing barrel and initialize incoming barrel clean for Postfix SyncFromCompAmmo
+                storedLoadedRounds.Clear();
+                storedLoadedRounds.AddRange(loadedRounds);
+                storedHasInsertedMagazine = hasInsertedMagazine;
+                storedInsertedMagPlanIndex = insertedMagPlanIndex;
+                storedInsertedMagAmmoSet = insertedMagAmmoSet;
+                storedInsertedMagCapacity = insertedMagCapacity;
+                storedInsertedMagSourceWeaponDef = insertedMagSourceWeaponDef;
+                storedHasManualMagPref = hasManualMagPref;
+                storedManualPrefAmmoDefs.Clear();
+                storedManualPrefAmmoDefs.AddRange(manualPrefAmmoDefs);
+                storedManualPrefAmmoCounts.Clear();
+                storedManualPrefAmmoCounts.AddRange(manualPrefAmmoCounts);
+                storedTempSingleLoadAmmo = tempSingleLoadAmmo;
+
+                hasStoredBarrelState = true;
+                storedBarrelWasUnderBarrel = !switchingToUnderBarrel;
+
+                loadedRounds.Clear();
+                hasInsertedMagazine = false;
+                insertedMagPlanIndex = 0;
+                insertedMagAmmoSet = null;
+                insertedMagCapacity = 0;
+                insertedMagSourceWeaponDef = null;
+                hasManualMagPref = false;
+                manualPrefAmmoDefs.Clear();
+                manualPrefAmmoCounts.Clear();
+                tempSingleLoadAmmo = null;
+            }
+            else
+            {
+                // Swap active <-> stored barrel states
+                var tmpRounds = loadedRounds;
+                loadedRounds = storedLoadedRounds;
+                storedLoadedRounds = tmpRounds;
+
+                bool tmpHasMag = hasInsertedMagazine;
+                hasInsertedMagazine = storedHasInsertedMagazine;
+                storedHasInsertedMagazine = tmpHasMag;
+
+                int tmpPlanIdx = insertedMagPlanIndex;
+                insertedMagPlanIndex = storedInsertedMagPlanIndex;
+                storedInsertedMagPlanIndex = tmpPlanIdx;
+
+                AmmoSetDef tmpSet = insertedMagAmmoSet;
+                insertedMagAmmoSet = storedInsertedMagAmmoSet;
+                storedInsertedMagAmmoSet = tmpSet;
+
+                int tmpCap = insertedMagCapacity;
+                insertedMagCapacity = storedInsertedMagCapacity;
+                storedInsertedMagCapacity = tmpCap;
+
+                ThingDef tmpSrc = insertedMagSourceWeaponDef;
+                insertedMagSourceWeaponDef = storedInsertedMagSourceWeaponDef;
+                storedInsertedMagSourceWeaponDef = tmpSrc;
+
+                bool tmpHasPref = hasManualMagPref;
+                hasManualMagPref = storedHasManualMagPref;
+                storedHasManualMagPref = tmpHasPref;
+
+                var tmpPrefDefs = manualPrefAmmoDefs;
+                manualPrefAmmoDefs = storedManualPrefAmmoDefs;
+                storedManualPrefAmmoDefs = tmpPrefDefs;
+
+                var tmpPrefCounts = manualPrefAmmoCounts;
+                manualPrefAmmoCounts = storedManualPrefAmmoCounts;
+                storedManualPrefAmmoCounts = tmpPrefCounts;
+
+                AmmoDef tmpTempAmmo = tempSingleLoadAmmo;
+                tempSingleLoadAmmo = storedTempSingleLoadAmmo;
+                storedTempSingleLoadAmmo = tmpTempAmmo;
+
+                storedBarrelWasUnderBarrel = !switchingToUnderBarrel;
+            }
+        }
+
+        /// <summary>
+        /// Called right after CE's barrel switch finishes so the newly active barrel reconciles cleanly with CompAmmoUser.
+        /// </summary>
+        public void CompleteBarrelSwitch()
+        {
+            SyncFromCompAmmo();
+        }
+
+        /// <summary>
+        /// Returns the known loaded rounds list for either the active or inactive barrel (for UI preview in Window_MagazineManager).
+        /// </summary>
+        public List<AmmoDef> GetRoundsForBarrel(bool wantUnderBarrel, out bool barrelHasInsertedMag, out int barrelPlanIndex)
+        {
+            var compUb = parent?.TryGetComp<CompUnderBarrel>();
+            bool currentlyUb = compUb != null && compUb.usingUnderBarrel;
+            if (wantUnderBarrel == currentlyUb || (compUb != null && compUb.OneAmmoHolder))
+            {
+                SyncFromCompAmmo();
+                barrelHasInsertedMag = hasInsertedMagazine;
+                barrelPlanIndex = insertedMagPlanIndex;
+                return loadedRounds ?? new List<AmmoDef>();
+            }
+
+            if (hasStoredBarrelState && storedBarrelWasUnderBarrel == wantUnderBarrel)
+            {
+                barrelHasInsertedMag = storedHasInsertedMagazine;
+                barrelPlanIndex = storedInsertedMagPlanIndex;
+                return storedLoadedRounds ?? new List<AmmoDef>();
+            }
+
+            // Inactive barrel has never been switched to yet: derive from CompUnderBarrel's saved count/ammo
+            barrelHasInsertedMag = false;
+            barrelPlanIndex = 0;
+            var result = new List<AmmoDef>();
+            if (compUb != null)
+            {
+                int count = wantUnderBarrel ? compUb.UnderBarrelMagCount : compUb.mainGunMagCount;
+                AmmoDef ammo = wantUnderBarrel
+                    ? (compUb.UnderBarrelLoadedAmmo ?? compUb.Props?.propsUnderBarrel?.ammoSet?.ammoTypes?.FirstOrDefault()?.ammo)
+                    : (compUb.mainGunLoadedAmmo ?? parent?.def?.GetCompProperties<CompProperties_AmmoUser>()?.ammoSet?.ammoTypes?.FirstOrDefault()?.ammo);
+                if (count > 0 && ammo != null)
+                {
+                    barrelHasInsertedMag = true;
+                    for (int i = 0; i < count; i++) result.Add(ammo);
+                }
+            }
+            return result;
+        }
+
         public override void PostExposeData()
         {
             base.PostExposeData();
@@ -457,30 +628,51 @@ namespace CE_MagazineFed
             Scribe_Collections.Look(ref manualPrefAmmoCounts, "manualPrefAmmoCounts", LookMode.Value);
             Scribe_Defs.Look(ref tempSingleLoadAmmo, "tempSingleLoadAmmo");
 
+            Scribe_Values.Look(ref hasStoredBarrelState, "hasStoredBarrelState", false);
+            Scribe_Values.Look(ref storedBarrelWasUnderBarrel, "storedBarrelWasUnderBarrel", false);
+            Scribe_Collections.Look(ref storedLoadedRounds, "storedLoadedRounds", LookMode.Def);
+            Scribe_Values.Look(ref storedHasInsertedMagazine, "storedHasInsertedMagazine", true);
+            Scribe_Values.Look(ref storedInsertedMagPlanIndex, "storedInsertedMagPlanIndex", 0);
+            Scribe_Defs.Look(ref storedInsertedMagAmmoSet, "storedInsertedMagAmmoSet");
+            Scribe_Values.Look(ref storedInsertedMagCapacity, "storedInsertedMagCapacity", 0);
+            Scribe_Defs.Look(ref storedInsertedMagSourceWeaponDef, "storedInsertedMagSourceWeaponDef");
+            Scribe_Values.Look(ref storedHasManualMagPref, "storedHasManualMagPref", false);
+            Scribe_Collections.Look(ref storedManualPrefAmmoDefs, "storedManualPrefAmmoDefs", LookMode.Def);
+            Scribe_Collections.Look(ref storedManualPrefAmmoCounts, "storedManualPrefAmmoCounts", LookMode.Value);
+            Scribe_Defs.Look(ref storedTempSingleLoadAmmo, "storedTempSingleLoadAmmo");
+
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 if (loadedRounds == null) loadedRounds = new List<AmmoDef>();
                 loadedRounds.RemoveAll(r => r == null);
+                if (storedLoadedRounds == null) storedLoadedRounds = new List<AmmoDef>();
+                storedLoadedRounds.RemoveAll(r => r == null);
 
-                if (manualPrefAmmoDefs == null) manualPrefAmmoDefs = new List<AmmoDef>();
-                if (manualPrefAmmoCounts == null) manualPrefAmmoCounts = new List<int>();
-                int pairCount = Math.Min(manualPrefAmmoDefs.Count, manualPrefAmmoCounts.Count);
-                var cleanDefs = new List<AmmoDef>(pairCount);
-                var cleanCounts = new List<int>(pairCount);
-                for (int i = 0; i < pairCount; i++)
+                SanitizeManualPrefLists(ref manualPrefAmmoDefs, ref manualPrefAmmoCounts, ref hasManualMagPref);
+                SanitizeManualPrefLists(ref storedManualPrefAmmoDefs, ref storedManualPrefAmmoCounts, ref storedHasManualMagPref);
+            }
+        }
+
+        private static void SanitizeManualPrefLists(ref List<AmmoDef> defs, ref List<int> counts, ref bool hasPref)
+        {
+            if (defs == null) defs = new List<AmmoDef>();
+            if (counts == null) counts = new List<int>();
+            int pairCount = Math.Min(defs.Count, counts.Count);
+            var cleanDefs = new List<AmmoDef>(pairCount);
+            var cleanCounts = new List<int>(pairCount);
+            for (int i = 0; i < pairCount; i++)
+            {
+                if (defs[i] != null && counts[i] > 0)
                 {
-                    if (manualPrefAmmoDefs[i] != null && manualPrefAmmoCounts[i] > 0)
-                    {
-                        cleanDefs.Add(manualPrefAmmoDefs[i]);
-                        cleanCounts.Add(manualPrefAmmoCounts[i]);
-                    }
+                    cleanDefs.Add(defs[i]);
+                    cleanCounts.Add(counts[i]);
                 }
-                manualPrefAmmoDefs = cleanDefs;
-                manualPrefAmmoCounts = cleanCounts;
-                if (manualPrefAmmoDefs.Count == 0)
-                {
-                    hasManualMagPref = false;
-                }
+            }
+            defs = cleanDefs;
+            counts = cleanCounts;
+            if (defs.Count == 0)
+            {
+                hasPref = false;
             }
         }
     }

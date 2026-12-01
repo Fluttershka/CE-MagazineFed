@@ -11,8 +11,19 @@ namespace CE_MagazineFed
 {
     public class Window_MagazineManager : Window
     {
+        private struct ManagedBarrelTarget
+        {
+            public ThingWithComps weapon;
+            public bool isUnderBarrel;
+            public AmmoSetDef ammoSet;
+            public int capacity;
+            public bool isSingleLoad;
+            public AmmoDef defaultAmmo;
+        }
+
         private Pawn selectedPawn;
         private ThingWithComps selectedWeapon;
+        private bool selectedIsUnderBarrel;
         private int selectedMagIndex;
         private AmmoDef selectedBrushAmmo;
 
@@ -45,7 +56,84 @@ namespace CE_MagazineFed
 
             selectedPawn = initialPawn;
             selectedWeapon = initialWeapon;
+            selectedIsUnderBarrel = initialWeapon != null && MagazineUtility.IsUsingUnderBarrel(initialWeapon);
             EnsureValidSelection();
+        }
+
+        private static List<ManagedBarrelTarget> GetManagedBarrelTargets(Pawn pawn)
+        {
+            var targets = new List<ManagedBarrelTarget>();
+            if (pawn == null) return targets;
+
+            var seen = new HashSet<ThingWithComps>();
+            var candidates = new List<ThingWithComps>();
+            if (pawn.equipment?.Primary != null && seen.Add(pawn.equipment.Primary))
+            {
+                candidates.Add(pawn.equipment.Primary);
+            }
+            if (pawn.inventory?.innerContainer != null)
+            {
+                var container = pawn.inventory.innerContainer;
+                for (int i = 0; i < container.Count; i++)
+                {
+                    if (container[i] is ThingWithComps twc && seen.Add(twc))
+                    {
+                        candidates.Add(twc);
+                    }
+                }
+            }
+
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                ThingWithComps w = candidates[i];
+                var ca = w.TryGetComp<CompAmmoUser>();
+                if (ca == null || !ca.UseAmmo) continue;
+
+                // Main barrel
+                if (MagazineUtility.IsEligibleWeaponDef(w.def, out var mainProps, out _))
+                {
+                    var mainMode = MagazineUtility.GetEffectiveBarrelFeedMode(w.def, isUnderBarrel: false);
+                    if (mainMode == WeaponFeedModeOverride.MagazineFed || mainMode == WeaponFeedModeOverride.SingleLoad)
+                    {
+                        bool currentlyMain = !MagazineUtility.IsUsingUnderBarrel(w);
+                        AmmoDef defAmmo = (currentlyMain ? (ca.CurrentAmmo ?? ca.SelectedAmmo) : null)
+                            ?? mainProps.ammoSet?.ammoTypes?.FirstOrDefault()?.ammo;
+                        targets.Add(new ManagedBarrelTarget
+                        {
+                            weapon = w,
+                            isUnderBarrel = false,
+                            ammoSet = mainProps.ammoSet,
+                            capacity = mainProps.magazineSize,
+                            isSingleLoad = mainMode == WeaponFeedModeOverride.SingleLoad,
+                            defaultAmmo = defAmmo
+                        });
+                    }
+                }
+
+                // Multi-round underbarrel attachment (if present and eligible)
+                if (MagazineUtility.IsEligibleUnderBarrelDef(w.def, out var ubProps, out _))
+                {
+                    var ubMode = MagazineUtility.GetEffectiveBarrelFeedMode(w.def, isUnderBarrel: true);
+                    if (ubMode == WeaponFeedModeOverride.MagazineFed || ubMode == WeaponFeedModeOverride.SingleLoad)
+                    {
+                        bool currentlyUb = MagazineUtility.IsUsingUnderBarrel(w);
+                        var compUb = w.TryGetComp<CompUnderBarrel>();
+                        AmmoDef defAmmo = (currentlyUb ? (ca.CurrentAmmo ?? ca.SelectedAmmo) : compUb?.UnderBarrelLoadedAmmo)
+                            ?? ubProps.ammoSet?.ammoTypes?.FirstOrDefault()?.ammo;
+                        targets.Add(new ManagedBarrelTarget
+                        {
+                            weapon = w,
+                            isUnderBarrel = true,
+                            ammoSet = ubProps.ammoSet,
+                            capacity = ubProps.magazineSize,
+                            isSingleLoad = ubMode == WeaponFeedModeOverride.SingleLoad,
+                            defaultAmmo = defAmmo
+                        });
+                    }
+                }
+            }
+
+            return targets;
         }
 
         private List<Pawn> GetEligiblePawns()
@@ -62,7 +150,7 @@ namespace CE_MagazineFed
                 {
                     foreach (Pawn p in map.mapPawns.PawnsInFaction(Faction.OfPlayer))
                     {
-                        if (!p.Dead && MagazineUtility.IsPlayerControlledMechanoid(p) && MagazineUtility.GetManagedWeapons(p).Count > 0)
+                        if (!p.Dead && MagazineUtility.IsPlayerControlledMechanoid(p) && GetManagedBarrelTargets(p).Count > 0)
                         {
                             pawns.Add(p);
                         }
@@ -81,35 +169,54 @@ namespace CE_MagazineFed
             var pawns = GetEligiblePawns();
             if (selectedPawn == null || selectedPawn.Dead)
             {
-                selectedPawn = pawns.FirstOrDefault(p => MagazineUtility.GetManagedWeapons(p).Count > 0) ?? pawns.FirstOrDefault();
+                selectedPawn = pawns.FirstOrDefault(p => GetManagedBarrelTargets(p).Count > 0) ?? pawns.FirstOrDefault();
             }
 
             if (selectedPawn == null)
             {
                 selectedWeapon = null;
+                selectedIsUnderBarrel = false;
                 return;
             }
 
-            var weapons = MagazineUtility.GetManagedWeapons(selectedPawn);
-            if (selectedWeapon == null || !weapons.Contains(selectedWeapon))
+            var targets = GetManagedBarrelTargets(selectedPawn);
+            int matchIdx = targets.FindIndex(t => t.weapon == selectedWeapon && t.isUnderBarrel == selectedIsUnderBarrel);
+            if (matchIdx < 0 && selectedWeapon != null)
             {
-                selectedWeapon = weapons.FirstOrDefault();
-                selectedMagIndex = 0;
+                matchIdx = targets.FindIndex(t => t.weapon == selectedWeapon);
+            }
+            if (matchIdx < 0)
+            {
+                if (targets.Count > 0)
+                {
+                    selectedWeapon = targets[0].weapon;
+                    selectedIsUnderBarrel = targets[0].isUnderBarrel;
+                    selectedMagIndex = 0;
+                    matchIdx = 0;
+                }
+                else
+                {
+                    selectedWeapon = null;
+                    selectedIsUnderBarrel = false;
+                    return;
+                }
+            }
+            else
+            {
+                selectedWeapon = targets[matchIdx].weapon;
+                selectedIsUnderBarrel = targets[matchIdx].isUnderBarrel;
             }
 
-            if (selectedWeapon != null)
+            var activeTarget = targets[matchIdx];
+            if (activeTarget.ammoSet?.ammoTypes != null && activeTarget.ammoSet.ammoTypes.Count > 0)
             {
-                var ca = selectedWeapon.TryGetComp<CompAmmoUser>();
-                if (ca?.CurAmmoSet?.ammoTypes != null && ca.CurAmmoSet.ammoTypes.Count > 0)
+                if (selectedBrushAmmo == null || !activeTarget.ammoSet.ammoTypes.Any(a => a.ammo == selectedBrushAmmo))
                 {
-                    if (selectedBrushAmmo == null || !ca.CurAmmoSet.ammoTypes.Any(a => a.ammo == selectedBrushAmmo))
-                    {
-                        selectedBrushAmmo = ca.CurrentAmmo ?? ca.CurAmmoSet.ammoTypes[0].ammo;
-                    }
-                    if (segmentsCaliber != ca.CurAmmoSet)
-                    {
-                        ResetDefaultSegments(ca.CurAmmoSet);
-                    }
+                    selectedBrushAmmo = activeTarget.defaultAmmo ?? activeTarget.ammoSet.ammoTypes[0].ammo;
+                }
+                if (segmentsCaliber != activeTarget.ammoSet)
+                {
+                    ResetDefaultSegments(activeTarget.ammoSet);
                 }
             }
         }
@@ -160,28 +267,31 @@ namespace CE_MagazineFed
                 return;
             }
 
-            var weapons = MagazineUtility.GetManagedWeapons(selectedPawn);
-            if (weapons.Count == 0)
+            var targets = GetManagedBarrelTargets(selectedPawn);
+            if (targets.Count == 0)
             {
                 DrawCenteredMessage(new Rect(rightAreaX, bodyY, rightAreaW, bodyH), "CEMF_UI_NoWeapon".Translate());
                 return;
             }
 
-            // Weapon Tabs Strip (36px)
+            // Weapon & Underbarrel Tabs Strip (36px)
             Rect tabRect = new Rect(rightAreaX, bodyY, rightAreaW, 36f);
-            DrawWeaponTabs(tabRect, weapons);
+            DrawWeaponTabs(tabRect, targets);
 
             float contentY = tabRect.yMax + 8f;
             float contentH = inRect.yMax - contentY - 4f;
 
-            var compAmmo = selectedWeapon?.TryGetComp<CompAmmoUser>();
-            var compMag = selectedWeapon?.TryGetComp<CompWeaponMagazine>();
-            var mgr = GameComponent_MagazineManager.Instance;
-            if (compAmmo == null || mgr == null) return;
+            int activeIdx = targets.FindIndex(t => t.weapon == selectedWeapon && t.isUnderBarrel == selectedIsUnderBarrel);
+            if (activeIdx < 0) activeIdx = 0;
+            ManagedBarrelTarget activeTarget = targets[activeIdx];
 
-            var config = mgr.GetOrCreateConfig(selectedPawn, compAmmo);
+            var compMag = activeTarget.weapon?.TryGetComp<CompWeaponMagazine>();
+            var mgr = GameComponent_MagazineManager.Instance;
+            if (activeTarget.ammoSet == null || mgr == null) return;
+
+            var config = mgr.GetOrCreateConfig(selectedPawn, activeTarget.ammoSet, activeTarget.capacity, activeTarget.isSingleLoad, activeTarget.defaultAmmo);
             if (config == null) return;
-            config.EnsurePlansMatchCount(compAmmo.CurrentAmmo);
+            config.EnsurePlansMatchCount(activeTarget.defaultAmmo);
             if (selectedMagIndex < 0 || selectedMagIndex >= config.magPlans.Count)
             {
                 selectedMagIndex = 0;
@@ -190,13 +300,13 @@ namespace CE_MagazineFed
             // Middle Column: Magazine Roster OR Single-Load Tube Info (275px)
             float midW = 278f;
             Rect midRect = new Rect(rightAreaX, contentY, midW, contentH);
-            DrawMiddleColumn(midRect, compAmmo, compMag, config, mgr);
+            DrawMiddleColumn(midRect, activeTarget, compMag, config, mgr);
 
             // Right Column: Visual Bullet Sequence Editor
             float editorX = midRect.xMax + 8f;
             float editorW = inRect.xMax - editorX - 6f;
             Rect editorRect = new Rect(editorX, contentY, editorW, contentH);
-            DrawSequenceEditor(editorRect, compAmmo, compMag, config, mgr);
+            DrawSequenceEditor(editorRect, activeTarget, compMag, config, mgr);
         }
 
         private void DrawHeader(Rect rect)
@@ -221,8 +331,11 @@ namespace CE_MagazineFed
 
             Text.Font = GameFont.Tiny;
             GUI.color = new Color(0.75f, 0.82f, 0.90f);
+            string weaponSub = selectedWeapon != null
+                ? (selectedIsUnderBarrel ? $"{selectedWeapon.LabelCap} [{"CEMF_UI_UnderBarrelTag".Translate().RawText}]" : selectedWeapon.LabelCap)
+                : "CEMF_UI_NoWeapon".Translate().RawText;
             string sub = selectedPawn != null
-                ? $"{selectedPawn.LabelShortCap}  |  {(selectedWeapon != null ? selectedWeapon.LabelCap : "CEMF_UI_NoWeapon".Translate().RawText)}"
+                ? $"{selectedPawn.LabelShortCap}  |  {weaponSub}"
                 : "";
             Widgets.Label(new Rect(iconRect.xMax + 10f, rect.y + 36f, 540f, 20f), sub);
             GUI.color = Color.white;
@@ -278,8 +391,8 @@ namespace CE_MagazineFed
                     Widgets.DrawHighlight(row);
                 }
 
-                var weapons = MagazineUtility.GetManagedWeapons(p);
-                bool hasManaged = weapons.Count > 0;
+                var pTargets = GetManagedBarrelTargets(p);
+                bool hasManaged = pTargets.Count > 0;
                 bool needsPack = hasManaged && mgr != null && mgr.PawnNeedsPacking(p, out _);
 
                 // Status indicator bar on left edge
@@ -296,7 +409,7 @@ namespace CE_MagazineFed
                 // Equipped managed weapon short text
                 Text.Font = GameFont.Tiny;
                 GUI.color = new Color(0.70f, 0.76f, 0.84f);
-                string wText = hasManaged ? weapons[0].LabelShortCap : "-";
+                string wText = hasManaged ? pTargets[0].weapon.LabelShortCap : "-";
                 Widgets.Label(new Rect(row.x + 10f, row.y + 24f, row.width - 14f, 18f), wText);
                 GUI.color = Color.white;
                 Text.Font = GameFont.Small;
@@ -304,7 +417,16 @@ namespace CE_MagazineFed
                 if (Widgets.ButtonInvisible(row))
                 {
                     selectedPawn = p;
-                    selectedWeapon = weapons.FirstOrDefault();
+                    if (pTargets.Count > 0)
+                    {
+                        selectedWeapon = pTargets[0].weapon;
+                        selectedIsUnderBarrel = pTargets[0].isUnderBarrel;
+                    }
+                    else
+                    {
+                        selectedWeapon = null;
+                        selectedIsUnderBarrel = false;
+                    }
                     selectedMagIndex = 0;
                     selectedBrushAmmo = null;
                 }
@@ -314,16 +436,18 @@ namespace CE_MagazineFed
             Widgets.EndScrollView();
         }
 
-        private void DrawWeaponTabs(Rect rect, List<ThingWithComps> weapons)
+        private void DrawWeaponTabs(Rect rect, List<ManagedBarrelTarget> targets)
         {
-            float tabW = Mathf.Min(260f, (rect.width - (weapons.Count - 1) * 6f) / Math.Max(1, weapons.Count));
+            float tabW = Mathf.Min(260f, (rect.width - (targets.Count - 1) * 6f) / Math.Max(1, targets.Count));
             float x = rect.x;
-            for (int i = 0; i < weapons.Count; i++)
+            string ubTag = "CEMF_UI_UnderBarrelTag".Translate().RawText;
+            for (int i = 0; i < targets.Count; i++)
             {
-                var w = weapons[i];
-                var ca = w.TryGetComp<CompAmmoUser>();
-                bool isSel = w == selectedWeapon;
-                bool isSingle = MagazineUtility.IsSingleLoadMultiCapacityWeapon(ca);
+                var t = targets[i];
+                var cm = t.weapon.TryGetComp<CompWeaponMagazine>();
+                int curCount = cm != null ? cm.GetRoundsForBarrel(t.isUnderBarrel, out _, out _).Count : 0;
+                bool isSel = t.weapon == selectedWeapon && t.isUnderBarrel == selectedIsUnderBarrel;
+                bool isSingle = t.isSingleLoad;
 
                 Rect tab = new Rect(x, rect.y, tabW, rect.height);
                 GUI.DrawTexture(tab, isSel ? CEMF_Textures.CardSelectedBg : CEMF_Textures.CardBg);
@@ -337,23 +461,26 @@ namespace CE_MagazineFed
                 }
 
                 // Weapon icon
-                Widgets.ThingIcon(new Rect(tab.x + 4f, tab.y + 4f, 28f, 28f), w);
+                Widgets.ThingIcon(new Rect(tab.x + 4f, tab.y + 4f, 28f, 28f), t.weapon);
 
                 Text.Font = GameFont.Tiny;
-                GUI.color = Color.white;
-                string title = $"{w.LabelShortCap} ({ca.CurMagCount}/{ca.MagSize})";
+                GUI.color = t.isUnderBarrel ? new Color(0.84f, 0.92f, 1.0f) : Color.white;
+                string title = t.isUnderBarrel
+                    ? $"{t.weapon.LabelShortCap} [{ubTag}] ({curCount}/{t.capacity})"
+                    : $"{t.weapon.LabelShortCap} ({curCount}/{t.capacity})";
                 Widgets.Label(new Rect(tab.x + 36f, tab.y + 2f, tab.width - 40f, 16f), title);
 
                 GUI.color = isSingle ? new Color(0.45f, 0.90f, 0.95f) : new Color(0.96f, 0.78f, 0.36f);
                 string modeStr = isSingle ? "CEMF_UI_Mode_SingleLoad".Translate() : "CEMF_UI_Mode_MagFed".Translate();
-                string calStr = ca.CurAmmoSet != null ? ca.CurAmmoSet.LabelCap.RawText : "";
+                string calStr = t.ammoSet != null ? t.ammoSet.LabelCap.RawText : "";
                 Widgets.Label(new Rect(tab.x + 36f, tab.y + 17f, tab.width - 40f, 16f), $"[{modeStr}] {calStr}");
                 GUI.color = Color.white;
                 Text.Font = GameFont.Small;
 
                 if (Widgets.ButtonInvisible(tab))
                 {
-                    selectedWeapon = w;
+                    selectedWeapon = t.weapon;
+                    selectedIsUnderBarrel = t.isUnderBarrel;
                     selectedMagIndex = 0;
                     selectedBrushAmmo = null;
                 }
@@ -362,13 +489,13 @@ namespace CE_MagazineFed
             }
         }
 
-        private void DrawMiddleColumn(Rect rect, CompAmmoUser compAmmo, CompWeaponMagazine compMag, PawnWeaponAmmoConfig config, GameComponent_MagazineManager mgr)
+        private void DrawMiddleColumn(Rect rect, ManagedBarrelTarget target, CompWeaponMagazine compMag, PawnWeaponAmmoConfig config, GameComponent_MagazineManager mgr)
         {
             DrawPanelBox(rect);
 
             if (config.isSingleLoad)
             {
-                DrawSingleLoadMiddlePanel(rect, compAmmo, compMag, config);
+                DrawSingleLoadMiddlePanel(rect, target, compMag, config);
                 return;
             }
 
@@ -388,7 +515,7 @@ namespace CE_MagazineFed
             if (Widgets.ButtonText(minusBtn, "-") && config.targetTotalMags > 1)
             {
                 config.targetTotalMags--;
-                config.EnsurePlansMatchCount(compAmmo.CurrentAmmo);
+                config.EnsurePlansMatchCount(target.defaultAmmo);
                 mgr.EnsureMagazinesForConfig(selectedPawn, config);
                 if (selectedMagIndex >= config.targetTotalMags) selectedMagIndex = config.targetTotalMags - 1;
             }
@@ -401,7 +528,7 @@ namespace CE_MagazineFed
             if (Widgets.ButtonText(plusBtn, "+") && config.targetTotalMags < 20)
             {
                 config.targetTotalMags++;
-                config.EnsurePlansMatchCount(compAmmo.CurrentAmmo);
+                config.EnsurePlansMatchCount(target.defaultAmmo);
                 bool hasMapMagToRecycle = (CE_MagazineFedMod.Settings?.preferRecycleMapMagazines ?? true)
                                           && GameComponent_MagazineManager.FindBestCompatibleMapMagazine(selectedPawn, config.ammoSet, config.capacity) != null;
                 mgr.EnsureMagazinesForConfig(selectedPawn, config, allowCreateNew: !hasMapMagToRecycle);
@@ -424,7 +551,6 @@ namespace CE_MagazineFed
             // Gather live actual magazines for status mapping
             var invMags = MagazineUtility.GetMagazinesInInventory(selectedPawn, config.ammoSet, config.capacity);
             var managedWeapons = MagazineUtility.GetManagedWeapons(selectedPawn);
-            compMag?.SyncFromCompAmmo();
 
             // Bottom buttons height = 66px
             float bottomH = 68f;
@@ -438,7 +564,7 @@ namespace CE_MagazineFed
             for (int i = 0; i < config.targetTotalMags; i++)
             {
                 AmmoPlan plan = config.GetPlan(i);
-                List<AmmoDef> actualRounds = GetActualRoundsForSlot(i, config, compMag, managedWeapons, invMags, out bool inGun, out bool exists, out ThingDef slotWeaponDef);
+                List<AmmoDef> actualRounds = GetActualRoundsForSlot(i, config, compMag, target.isUnderBarrel, managedWeapons, invMags, out bool inGun, out bool exists, out ThingDef slotWeaponDef);
                 ThingDef iconWeaponDef = slotWeaponDef ?? selectedWeapon?.def;
                 bool slotIsEmpty = !exists || actualRounds == null || actualRounds.Count == 0;
                 Texture2D magTex = MagazineTextureAPI.GetMagazineIcon(iconWeaponDef, config.ammoSet, config.capacity, isEmpty: slotIsEmpty, out Color magTint);
@@ -544,15 +670,19 @@ namespace CE_MagazineFed
             }
         }
 
-        private void DrawSingleLoadMiddlePanel(Rect rect, CompAmmoUser compAmmo, CompWeaponMagazine compMag, PawnWeaponAmmoConfig config)
+        private void DrawSingleLoadMiddlePanel(Rect rect, ManagedBarrelTarget target, CompWeaponMagazine compMag, PawnWeaponAmmoConfig config)
         {
             float pad = 10f;
             float y = rect.y + pad;
             float w = rect.width - pad * 2f;
 
+            List<AmmoDef> barrelRounds = compMag != null
+                ? compMag.GetRoundsForBarrel(target.isUnderBarrel, out _, out _)
+                : new List<AmmoDef>();
+
             // Shotgun tube / custom weapon mag banner icon
             Rect artRect = new Rect(rect.x + (rect.width - 132f) * 0.5f, y, 132f, 132f);
-            if (MagazineTextureAPI.TryGetCustomMagazineIcon(compAmmo?.parent?.def, compAmmo?.CurAmmoSet, compAmmo?.MagSize ?? 0, isEmpty: (compAmmo?.CurMagCount ?? 0) <= 0, out Texture2D customBannerIcon, out Color customBannerTint))
+            if (MagazineTextureAPI.TryGetCustomMagazineIcon(target.weapon?.def, target.ammoSet, target.capacity, isEmpty: barrelRounds.Count <= 0, out Texture2D customBannerIcon, out Color customBannerTint))
             {
                 Color prevBannerColor = GUI.color;
                 GUI.color = customBannerTint;
@@ -580,26 +710,38 @@ namespace CE_MagazineFed
             Widgets.DrawLineHorizontal(rect.x + 8f, y, rect.width - 16f);
             y += 10f;
 
-            compMag?.SyncFromCompAmmo();
             Text.Font = GameFont.Small;
             GUI.color = Color.white;
-            Widgets.Label(new Rect(rect.x + pad, y, w, 24f), "CEMF_UI_SingleLoadCurrent".Translate(compAmmo.CurMagCount, compAmmo.MagSize));
+            Widgets.Label(new Rect(rect.x + pad, y, w, 24f), "CEMF_UI_SingleLoadCurrent".Translate(barrelRounds.Count, target.capacity));
             y += 26f;
 
-            if (compMag != null)
+            DrawColorStrip(new Rect(rect.x + pad, y, w, 14f), barrelRounds, target.capacity);
+            y += 20f;
+            Text.Font = GameFont.Tiny;
+            GUI.color = new Color(0.75f, 0.82f, 0.88f);
+            string summary;
+            if (barrelRounds.Count == 0)
             {
-                DrawColorStrip(new Rect(rect.x + pad, y, w, 14f), compMag.loadedRounds, compAmmo.MagSize);
-                y += 20f;
-                Text.Font = GameFont.Tiny;
-                GUI.color = new Color(0.75f, 0.82f, 0.88f);
-                Widgets.Label(new Rect(rect.x + pad, y, w, 40f), "CEMF_MagInspectContents".Translate(compMag.GetLoadedBreakdownSummary()));
+                summary = "CEMF_MagEmpty".Translate();
             }
+            else
+            {
+                var dict = new Dictionary<AmmoDef, int>();
+                for (int i = 0; i < barrelRounds.Count; i++)
+                {
+                    var ad = barrelRounds[i];
+                    if (ad == null) continue;
+                    dict[ad] = dict.TryGetValue(ad, out int cur) ? cur + 1 : 1;
+                }
+                summary = string.Join(", ", dict.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Value}x {MagazineUtility.GetShortAmmoLabel(kv.Key)}"));
+            }
+            Widgets.Label(new Rect(rect.x + pad, y, w, 40f), "CEMF_MagInspectContents".Translate(summary));
 
             GUI.color = Color.white;
             Text.Font = GameFont.Small;
         }
 
-        private void DrawSequenceEditor(Rect rect, CompAmmoUser compAmmo, CompWeaponMagazine compMag, PawnWeaponAmmoConfig config, GameComponent_MagazineManager mgr)
+        private void DrawSequenceEditor(Rect rect, ManagedBarrelTarget target, CompWeaponMagazine compMag, PawnWeaponAmmoConfig config, GameComponent_MagazineManager mgr)
         {
             DrawPanelBox(rect);
 
@@ -613,14 +755,15 @@ namespace CE_MagazineFed
             List<AmmoDef> actualRounds;
             if (config.isSingleLoad)
             {
-                compMag?.SyncFromCompAmmo();
-                actualRounds = compMag?.loadedRounds ?? new List<AmmoDef>();
+                actualRounds = compMag != null
+                    ? compMag.GetRoundsForBarrel(target.isUnderBarrel, out _, out _)
+                    : new List<AmmoDef>();
             }
             else
             {
                 var invMags = MagazineUtility.GetMagazinesInInventory(selectedPawn, config.ammoSet, config.capacity);
                 var managedWeapons = MagazineUtility.GetManagedWeapons(selectedPawn);
-                actualRounds = GetActualRoundsForSlot(selectedMagIndex, config, compMag, managedWeapons, invMags, out _, out _, out _);
+                actualRounds = GetActualRoundsForSlot(selectedMagIndex, config, compMag, target.isUnderBarrel, managedWeapons, invMags, out _, out _, out _);
             }
 
             // ---- Section A: Ammo Palette ----
@@ -630,7 +773,7 @@ namespace CE_MagazineFed
             GUI.color = Color.white;
             y += 24f;
 
-            var ammoLinks = compAmmo.CurAmmoSet?.ammoTypes ?? new List<AmmoLink>();
+            var ammoLinks = target.ammoSet?.ammoTypes ?? new List<AmmoLink>();
             float cardW = 128f;
             float cardH = 54f;
             Rect palOuter = new Rect(rect.x + pad, y, innerW, cardH + 16f);
@@ -804,7 +947,7 @@ namespace CE_MagazineFed
             }
             if (Widgets.ButtonText(new Rect(rect.x + pad + (toolBtnW + 6f) * 2f, y, toolBtnW, 28f), "CEMF_UI_SavePreset".Translate()))
             {
-                string defName = $"{compAmmo.CurAmmoSet.LabelCap} ({plan.GetCompactSummary()})";
+                string defName = $"{target.ammoSet.LabelCap} ({plan.GetCompactSummary()})";
                 Find.WindowStack.Add(new Dialog_SavePreset(defName, name =>
                 {
                     mgr.SavePreset(name, plan);
@@ -813,7 +956,7 @@ namespace CE_MagazineFed
             }
             if (Widgets.ButtonText(new Rect(rect.x + pad + (toolBtnW + 6f) * 3f, y, toolBtnW, 28f), "CEMF_UI_LoadPreset".Translate() + " ▼"))
             {
-                OpenPresetFloatMenu(mgr, compAmmo.CurAmmoSet, plan);
+                OpenPresetFloatMenu(mgr, target.ammoSet, plan);
             }
             y += 34f;
 
@@ -958,6 +1101,7 @@ namespace CE_MagazineFed
             int slotIndex,
             PawnWeaponAmmoConfig config,
             CompWeaponMagazine selectedCompMag,
+            bool selectedIsUnderBarrel,
             List<ThingWithComps> managedWeapons,
             List<Thing_CEMagazine> invMags,
             out bool inGun,
@@ -967,12 +1111,16 @@ namespace CE_MagazineFed
             inGun = false;
             exists = false;
             sourceWeaponDef = null;
-            if (selectedCompMag != null && selectedCompMag.hasInsertedMagazine && selectedCompMag.insertedMagPlanIndex == slotIndex)
+            if (selectedCompMag != null)
             {
-                inGun = true;
-                exists = true;
-                sourceWeaponDef = selectedCompMag.insertedMagSourceWeaponDef ?? selectedCompMag.parent?.def;
-                return selectedCompMag.loadedRounds ?? new List<AmmoDef>();
+                var selectedRounds = selectedCompMag.GetRoundsForBarrel(selectedIsUnderBarrel, out bool barrelHasMag, out int barrelPlanIdx);
+                if (barrelHasMag && barrelPlanIdx == slotIndex)
+                {
+                    inGun = true;
+                    exists = true;
+                    sourceWeaponDef = selectedCompMag.insertedMagSourceWeaponDef ?? selectedCompMag.parent?.def;
+                    return selectedRounds;
+                }
             }
             if (managedWeapons != null && config != null)
             {

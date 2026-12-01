@@ -17,6 +17,8 @@ namespace CE_MagazineFed
         public bool hasStatReloadTime;
         public float origStatReloadTime;
         public bool hasUnderBarrel;
+        public bool origUnderBarrelReloadOneAtATime;
+        public int origUnderBarrelMagazineSize;
         public float origUnderBarrelReloadTime;
     }
 
@@ -127,10 +129,32 @@ namespace CE_MagazineFed
                 hasStatReloadTime = hasStat,
                 origStatReloadTime = hasStat ? def.statBases.GetStatValueFromList(CE_StatDefOf.ReloadTime, props.reloadTime) : props.reloadTime,
                 hasUnderBarrel = hasUb,
+                origUnderBarrelReloadOneAtATime = hasUb && ubProps.propsUnderBarrel.reloadOneAtATime,
+                origUnderBarrelMagazineSize = hasUb ? ubProps.propsUnderBarrel.magazineSize : 0,
                 origUnderBarrelReloadTime = hasUb ? ubProps.propsUnderBarrel.reloadTime : 0f
             };
             OriginalAmmoPropsCache[def] = orig;
             return true;
+        }
+
+        public const string UnderBarrelOverrideSuffix = "::UnderBarrel";
+
+        public static string GetWeaponOverrideKey(ThingDef def, bool isUnderBarrel = false)
+        {
+            if (def == null) return null;
+            return isUnderBarrel ? def.defName + UnderBarrelOverrideSuffix : def.defName;
+        }
+
+        public static bool IsUsingUnderBarrel(CompAmmoUser compAmmo)
+        {
+            return IsUsingUnderBarrel(compAmmo?.parent as ThingWithComps);
+        }
+
+        public static bool IsUsingUnderBarrel(ThingWithComps weapon)
+        {
+            if (weapon == null) return false;
+            var ub = weapon.TryGetComp<CompUnderBarrel>();
+            return ub != null && ub.usingUnderBarrel;
         }
 
         public static float RoundReloadSeconds(float value, float originalPositiveCheck)
@@ -295,11 +319,45 @@ namespace CE_MagazineFed
                 var ubProps = def.GetCompProperties<CompProperties_UnderBarrel>();
                 if (ubProps?.propsUnderBarrel != null)
                 {
-                    float targetUbReload = speedScaled
-                        ? RoundReloadSeconds(orig.origUnderBarrelReloadTime / speedMult, orig.origUnderBarrelReloadTime)
-                        : orig.origUnderBarrelReloadTime;
+                    bool ubTargetOneAtATime = orig.origUnderBarrelReloadOneAtATime;
+                    float ubModeReload = orig.origUnderBarrelReloadTime;
+                    bool ubModeModified = false;
+
+                    if (IsEligibleUnderBarrelDef(def, out _, out _))
+                    {
+                        var ubPlayerOv = CE_MagazineFedMod.Settings?.GetWeaponOverride(def, isUnderBarrel: true) ?? WeaponFeedModeOverride.Auto;
+                        if (ubPlayerOv == WeaponFeedModeOverride.MagazineFed && orig.origUnderBarrelReloadOneAtATime)
+                        {
+                            ubTargetOneAtATime = false;
+                            ubModeReload = orig.origUnderBarrelReloadTime * orig.origUnderBarrelMagazineSize * 0.9f;
+                            ubModeModified = true;
+                        }
+                        else if (ubPlayerOv == WeaponFeedModeOverride.SingleLoad && !orig.origUnderBarrelReloadOneAtATime)
+                        {
+                            ubTargetOneAtATime = true;
+                            int ubDiv = Mathf.Max(1, orig.origUnderBarrelMagazineSize);
+                            ubModeReload = orig.origUnderBarrelReloadTime / ubDiv;
+                            ubModeModified = true;
+                        }
+                    }
+
+                    float targetUbReload;
+                    if (speedScaled)
+                    {
+                        targetUbReload = RoundReloadSeconds(ubModeReload / speedMult, ubModeReload);
+                    }
+                    else if (ubModeModified)
+                    {
+                        targetUbReload = RoundReloadSeconds(ubModeReload, ubModeReload);
+                    }
+                    else
+                    {
+                        targetUbReload = orig.origUnderBarrelReloadTime;
+                    }
+
+                    ubProps.propsUnderBarrel.reloadOneAtATime = ubTargetOneAtATime;
                     ubProps.propsUnderBarrel.reloadTime = targetUbReload;
-                    if (Math.Abs(targetUbReload - orig.origUnderBarrelReloadTime) > 0.005f)
+                    if (ubModeModified || Math.Abs(targetUbReload - orig.origUnderBarrelReloadTime) > 0.005f)
                     {
                         modified = true;
                     }
@@ -722,7 +780,59 @@ namespace CE_MagazineFed
         }
 
         /// <summary>
-        /// Resolves the effective feeding mode for a live CompAmmoUser.
+        /// Checks whether a weapon ThingDef's CE <see cref="CompProperties_UnderBarrel"/> attachment is eligible
+        /// for independent magazine/single-load management (multi-round underbarrel weapons with magSize &gt; 1).
+        /// Single-shot underbarrel launchers (e.g. M203/GP-25) return false and stay on vanilla CE.
+        /// </summary>
+        public static bool IsEligibleUnderBarrelDef(ThingDef def, out CompProperties_AmmoUser ubProps, out WeaponFeedModeOverride defaultMode)
+        {
+            ubProps = null;
+            defaultMode = WeaponFeedModeOverride.VanillaCE;
+            if (def == null || !def.IsRangedWeapon || def.building != null) return false;
+            if (def.weaponTags != null && def.weaponTags.Contains("TurretGun")) return false;
+
+            var ub = def.GetCompProperties<CompProperties_UnderBarrel>();
+            ubProps = ub?.propsUnderBarrel;
+            if (ubProps == null || ubProps.ammoSet == null || ubProps.magazineSize <= 1) return false;
+            if (ubProps.ammoSet.ammoTypes == null || ubProps.ammoSet.ammoTypes.Count == 0) return false;
+
+            var types = ubProps.ammoSet.ammoTypes;
+            for (int i = 0; i < types.Count; i++)
+            {
+                var ad = types[i].ammo;
+                if (ad == null) continue;
+                if (ad.ammoCount > 1 || ad.HasComp(typeof(CompApparelReloadable)))
+                {
+                    return false;
+                }
+            }
+
+            bool origSingle = TryGetOriginalAmmoProps(def, out var orig) && orig.hasUnderBarrel
+                ? orig.origUnderBarrelReloadOneAtATime
+                : ubProps.reloadOneAtATime;
+            defaultMode = origSingle ? WeaponFeedModeOverride.SingleLoad : WeaponFeedModeOverride.MagazineFed;
+            return true;
+        }
+
+        /// <summary>
+        /// Resolves the effective feed mode for a weapon ThingDef's main barrel or underbarrel attachment.
+        /// </summary>
+        public static WeaponFeedModeOverride GetEffectiveBarrelFeedMode(ThingDef weaponDef, bool isUnderBarrel)
+        {
+            if (weaponDef == null) return WeaponFeedModeOverride.VanillaCE;
+            if (isUnderBarrel)
+            {
+                if (!IsEligibleUnderBarrelDef(weaponDef, out _, out var ubDefault)) return WeaponFeedModeOverride.VanillaCE;
+                var ovUb = CE_MagazineFedMod.Settings?.GetWeaponOverride(weaponDef, isUnderBarrel: true) ?? WeaponFeedModeOverride.Auto;
+                return ovUb != WeaponFeedModeOverride.Auto ? ovUb : ubDefault;
+            }
+            if (!IsEligibleWeaponDef(weaponDef, out _, out var mainDefault)) return WeaponFeedModeOverride.VanillaCE;
+            var ovMain = CE_MagazineFedMod.Settings?.GetWeaponOverride(weaponDef, isUnderBarrel: false) ?? WeaponFeedModeOverride.Auto;
+            return ovMain != WeaponFeedModeOverride.Auto ? ovMain : mainDefault;
+        }
+
+        /// <summary>
+        /// Resolves the effective feeding mode for a live CompAmmoUser (automatically honoring active underbarrel mode).
         /// Priority: Player Mod Settings Override > XML FeedModeExtension > CE reloadOneAtATime auto-detection.
         /// </summary>
         public static WeaponFeedModeOverride GetEffectiveFeedMode(CompAmmoUser compAmmo)
@@ -745,7 +855,12 @@ namespace CE_MagazineFed
             }
 
             ThingDef weaponDef = compAmmo.parent?.def;
-            var ov = CE_MagazineFedMod.Settings?.GetWeaponOverride(weaponDef) ?? WeaponFeedModeOverride.Auto;
+            if (IsUsingUnderBarrel(compAmmo))
+            {
+                return GetEffectiveBarrelFeedMode(weaponDef, isUnderBarrel: true);
+            }
+
+            var ov = CE_MagazineFedMod.Settings?.GetWeaponOverride(weaponDef, isUnderBarrel: false) ?? WeaponFeedModeOverride.Auto;
             if (ov != WeaponFeedModeOverride.Auto)
             {
                 return ov;

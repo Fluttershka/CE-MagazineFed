@@ -1734,6 +1734,92 @@ namespace CE_MagazineFed
     }
 
     // =========================================================================
+    // 11b. CE CompUnderBarrel integration:
+    //      Preserve isolated per-barrel magazine state (loadedRounds, seated magazine shell,
+    //      manual ammo preference, temporary SingleLoad override) across SwitchToUB / SwithToB.
+    // =========================================================================
+
+    [HarmonyPatch]
+    public static class Patch_CompUnderBarrel_SwitchToUB
+    {
+        public static bool Prepare() => TargetMethod() != null;
+
+        public static System.Reflection.MethodBase TargetMethod()
+        {
+            return AccessTools.Method(typeof(CompUnderBarrel), "SwitchToUB");
+        }
+
+        public static void Prefix(CompUnderBarrel __instance, out bool __state)
+        {
+            __state = false;
+            if (__instance == null || __instance.usingUnderBarrel || __instance.OneAmmoHolder) return;
+            var cm = __instance.parent?.TryGetComp<CompWeaponMagazine>();
+            if (cm == null) return;
+            cm.BeginBarrelSwitch(switchingToUnderBarrel: true, outgoingWillUnload: __instance.requiresReload);
+            __state = true;
+        }
+
+        public static void Postfix(CompUnderBarrel __instance, bool __state)
+        {
+            if (__instance == null) return;
+            CancelActiveCustomReload(__instance);
+            if (__state)
+            {
+                __instance.parent?.TryGetComp<CompWeaponMagazine>()?.CompleteBarrelSwitch();
+            }
+        }
+
+        internal static void CancelActiveCustomReload(CompUnderBarrel ub)
+        {
+            Pawn wielder = ub?.CompAmmo?.Wielder;
+            if (wielder?.jobs == null) return;
+            JobDef curDef = wielder.CurJobDef;
+            if (curDef == CEMF_DefOf.CEMF_ReloadMagazine
+                || curDef == CEMF_DefOf.CEMF_FieldPackAndReload
+                || curDef == CEMF_DefOf.CEMF_PortLoad)
+            {
+                if (wielder.CurJob?.targetB.Thing == ub.parent)
+                {
+                    wielder.jobs.EndCurrentJob(JobCondition.InterruptForced, true);
+                }
+            }
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_CompUnderBarrel_SwithToB
+    {
+        public static bool Prepare() => TargetMethod() != null;
+
+        public static System.Reflection.MethodBase TargetMethod()
+        {
+            // CE spells this method "SwithToB"; fall back to "SwitchToB" if ever renamed upstream
+            return AccessTools.Method(typeof(CompUnderBarrel), "SwithToB")
+                ?? AccessTools.Method(typeof(CompUnderBarrel), "SwitchToB");
+        }
+
+        public static void Prefix(CompUnderBarrel __instance, out bool __state)
+        {
+            __state = false;
+            if (__instance == null || !__instance.usingUnderBarrel || __instance.OneAmmoHolder) return;
+            var cm = __instance.parent?.TryGetComp<CompWeaponMagazine>();
+            if (cm == null) return;
+            cm.BeginBarrelSwitch(switchingToUnderBarrel: false, outgoingWillUnload: __instance.requiresReload);
+            __state = true;
+        }
+
+        public static void Postfix(CompUnderBarrel __instance, bool __state)
+        {
+            if (__instance == null) return;
+            Patch_CompUnderBarrel_SwitchToUB.CancelActiveCustomReload(__instance);
+            if (__state)
+            {
+                __instance.parent?.TryGetComp<CompWeaponMagazine>()?.CompleteBarrelSwitch();
+            }
+        }
+    }
+
+    // =========================================================================
     // 12. CAI 5000 (CombatAI) soft compatibility:
     //     Protect CEMF_ReloadMagazine, CEMF_FieldPackAndReload, and CEMF_PortLoad from being interrupted
     //     by CombatAI's tactical cover/reaction/scan ticks (which only whitelist CE ReloadWeapon).
