@@ -16,6 +16,8 @@ namespace CE_MagazineFed
         public int magazineSize;
         public bool hasStatReloadTime;
         public float origStatReloadTime;
+        public bool hasUnderBarrel;
+        public float origUnderBarrelReloadTime;
     }
 
     public static class MagazineUtility
@@ -115,19 +117,23 @@ namespace CE_MagazineFed
             if (props == null) return false;
 
             bool hasStat = def.statBases != null && def.statBases.StatListContains(CE_StatDefOf.ReloadTime);
+            var ubProps = def.GetCompProperties<CompProperties_UnderBarrel>();
+            bool hasUb = ubProps?.propsUnderBarrel != null;
             orig = new OriginalAmmoProps
             {
                 reloadOneAtATime = props.reloadOneAtATime,
                 reloadTime = props.reloadTime,
                 magazineSize = props.magazineSize,
                 hasStatReloadTime = hasStat,
-                origStatReloadTime = hasStat ? def.statBases.GetStatValueFromList(CE_StatDefOf.ReloadTime, props.reloadTime) : props.reloadTime
+                origStatReloadTime = hasStat ? def.statBases.GetStatValueFromList(CE_StatDefOf.ReloadTime, props.reloadTime) : props.reloadTime,
+                hasUnderBarrel = hasUb,
+                origUnderBarrelReloadTime = hasUb ? ubProps.propsUnderBarrel.reloadTime : 0f
             };
             OriginalAmmoPropsCache[def] = orig;
             return true;
         }
 
-        private static float RoundToOneDecimal(float value, float originalPositiveCheck)
+        public static float RoundReloadSeconds(float value, float originalPositiveCheck)
         {
             if (originalPositiveCheck <= 0f) return 0f;
             float rounded = (float)Math.Round(value, 1, MidpointRounding.AwayFromZero);
@@ -135,10 +141,23 @@ namespace CE_MagazineFed
         }
 
         /// <summary>
-        /// Snapshots untouched CE CompProperties_AmmoUser values for all ThingDefs and applies saved overrides.
-        /// Must run at startup after all Defs and XML patches are loaded.
+        /// Snapshots untouched CE CompProperties_AmmoUser values for all ThingDefs and applies saved overrides
+        /// (including global reload speed multiplier). Must run at startup after all Defs and XML patches are loaded.
         /// </summary>
         public static void CacheOriginalWeaponPropsAndApplyOverrides()
+        {
+            int overriddenCount = ApplyAllWeaponReloadOverrides();
+            if (overriddenCount > 0)
+            {
+                Log.Message($"[CE_MagazineFed] Applied feed mode & reload time overrides to {overriddenCount} weapon defs.");
+            }
+        }
+
+        /// <summary>
+        /// Re-applies feed mode overrides and the global reload speed multiplier across all CE weapons.
+        /// Safe to call live when the player changes Mod Settings sliders.
+        /// </summary>
+        public static int ApplyAllWeaponReloadOverrides()
         {
             int overriddenCount = 0;
             foreach (ThingDef def in DefDatabase<ThingDef>.AllDefsListForReading)
@@ -146,10 +165,7 @@ namespace CE_MagazineFed
                 if (!TryGetOriginalAmmoProps(def, out _)) continue;
                 if (ApplyWeaponFeedOverride(def)) overriddenCount++;
             }
-            if (overriddenCount > 0)
-            {
-                Log.Message($"[CE_MagazineFed] Applied custom feed mode & reload time overrides to {overriddenCount} weapon defs.");
-            }
+            return overriddenCount;
         }
 
         /// <summary>
@@ -171,8 +187,9 @@ namespace CE_MagazineFed
         }
 
         /// <summary>
-        /// Synchronizes a weapon ThingDef's CompProperties_AmmoUser (reloadOneAtATime & reloadTime)
-        /// with the active feeding mode (Player Mod Settings Override > XML FeedModeExtension > CE original).
+        /// Synchronizes a weapon ThingDef's CompProperties_AmmoUser (reloadOneAtATime &amp; reloadTime) and CE ReloadTime stat
+        /// with the active feeding mode (Player Mod Settings Override > XML FeedModeExtension > CE original)
+        /// and the global reload speed multiplier (rounded to 0.1s).
         /// Returns true if reload properties were modified from their original CE values.
         /// </summary>
         public static bool ApplyWeaponFeedOverride(ThingDef def)
@@ -181,60 +198,81 @@ namespace CE_MagazineFed
             var props = def.GetCompProperties<CompProperties_AmmoUser>();
             if (props == null) return false;
 
-            if (!IsEligibleWeaponDef(def, out _, out _))
-            {
-                return false;
-            }
-
-            var playerOv = CE_MagazineFedMod.Settings?.GetWeaponOverride(def) ?? WeaponFeedModeOverride.Auto;
-            bool usingPlayerOverride = playerOv != WeaponFeedModeOverride.Auto;
-            var ext = def.GetModExtension<FeedModeExtension>();
-            bool hasXmlMode = ext != null && ext.defaultFeedMode != WeaponFeedModeOverride.Auto;
-
-            WeaponFeedModeOverride effectiveMode = usingPlayerOverride
-                ? playerOv
-                : (hasXmlMode
-                    ? ext.defaultFeedMode
-                    : (orig.reloadOneAtATime ? WeaponFeedModeOverride.SingleLoad : WeaponFeedModeOverride.MagazineFed));
-
             bool targetReloadOneAtATime = orig.reloadOneAtATime;
-            float targetReloadTime = orig.reloadTime;
+            float modeReloadTime = orig.reloadTime;
             float baseStatReload = orig.origStatReloadTime > 0f ? orig.origStatReloadTime : orig.reloadTime;
-            float targetStatReloadTime = baseStatReload;
-            bool modified = false;
+            float modeStatReload = baseStatReload;
+            bool modeModified = false;
 
-            if (effectiveMode == WeaponFeedModeOverride.VanillaCE)
+            if (IsEligibleWeaponDef(def, out _, out _))
             {
-                // Restore original CE values
-            }
-            else if (!usingPlayerOverride && hasXmlMode && ext.overrideReloadTime > 0f)
-            {
-                // Mod author specified an explicit reloadTime override in XML
-                targetReloadOneAtATime = (effectiveMode == WeaponFeedModeOverride.SingleLoad);
-                targetReloadTime = RoundToOneDecimal(ext.overrideReloadTime, ext.overrideReloadTime);
-                targetStatReloadTime = targetReloadTime;
-                modified = (targetReloadOneAtATime != orig.reloadOneAtATime) || Math.Abs(targetReloadTime - orig.reloadTime) > 0.005f;
-            }
-            else if (usingPlayerOverride || (hasXmlMode && ext.autoAdjustReloadTime))
-            {
-                if (orig.reloadOneAtATime && effectiveMode == WeaponFeedModeOverride.MagazineFed)
+                var playerOv = CE_MagazineFedMod.Settings?.GetWeaponOverride(def) ?? WeaponFeedModeOverride.Auto;
+                bool usingPlayerOverride = playerOv != WeaponFeedModeOverride.Auto;
+                var ext = def.GetModExtension<FeedModeExtension>();
+                bool hasXmlMode = ext != null && ext.defaultFeedMode != WeaponFeedModeOverride.Auto;
+
+                WeaponFeedModeOverride effectiveMode = usingPlayerOverride
+                    ? playerOv
+                    : (hasXmlMode
+                        ? ext.defaultFeedMode
+                        : (orig.reloadOneAtATime ? WeaponFeedModeOverride.SingleLoad : WeaponFeedModeOverride.MagazineFed));
+
+                if (effectiveMode == WeaponFeedModeOverride.VanillaCE)
                 {
-                    // Single-load weapon converted to Magazine-Fed: origReloadTime * magSize * 0.9 (rounded to 1 decimal)
-                    targetReloadOneAtATime = false;
-                    targetReloadTime = RoundToOneDecimal(orig.reloadTime * orig.magazineSize * 0.9f, orig.reloadTime);
-                    targetStatReloadTime = RoundToOneDecimal(baseStatReload * orig.magazineSize * 0.9f, baseStatReload);
-                    modified = true;
+                    // Keep original CE feed mode and base reload time before global multiplier
                 }
-                else if (!orig.reloadOneAtATime && effectiveMode == WeaponFeedModeOverride.SingleLoad)
+                else if (!usingPlayerOverride && hasXmlMode && ext.overrideReloadTime > 0f)
                 {
-                    // Magazine-fed weapon converted to Single-Load: origReloadTime / magSize (rounded to 1 decimal)
-                    targetReloadOneAtATime = true;
-                    int magDiv = Mathf.Max(1, orig.magazineSize);
-                    targetReloadTime = RoundToOneDecimal(orig.reloadTime / magDiv, orig.reloadTime);
-                    targetStatReloadTime = RoundToOneDecimal(baseStatReload / magDiv, baseStatReload);
-                    modified = true;
+                    // Mod author specified an explicit reloadTime override in XML
+                    targetReloadOneAtATime = (effectiveMode == WeaponFeedModeOverride.SingleLoad);
+                    modeReloadTime = ext.overrideReloadTime;
+                    modeStatReload = ext.overrideReloadTime;
+                    modeModified = (targetReloadOneAtATime != orig.reloadOneAtATime) || Math.Abs(modeReloadTime - orig.reloadTime) > 0.005f;
+                }
+                else if (usingPlayerOverride || (hasXmlMode && ext.autoAdjustReloadTime))
+                {
+                    if (orig.reloadOneAtATime && effectiveMode == WeaponFeedModeOverride.MagazineFed)
+                    {
+                        // Single-load weapon converted to Magazine-Fed: origReloadTime * magSize * 0.9
+                        targetReloadOneAtATime = false;
+                        modeReloadTime = orig.reloadTime * orig.magazineSize * 0.9f;
+                        modeStatReload = baseStatReload * orig.magazineSize * 0.9f;
+                        modeModified = true;
+                    }
+                    else if (!orig.reloadOneAtATime && effectiveMode == WeaponFeedModeOverride.SingleLoad)
+                    {
+                        // Magazine-fed weapon converted to Single-Load: origReloadTime / magSize
+                        targetReloadOneAtATime = true;
+                        int magDiv = Mathf.Max(1, orig.magazineSize);
+                        modeReloadTime = orig.reloadTime / magDiv;
+                        modeStatReload = baseStatReload / magDiv;
+                        modeModified = true;
+                    }
                 }
             }
+
+            float speedMult = CE_MagazineFedMod.Settings?.EffectiveReloadSpeedMultiplier ?? 1.0f;
+            bool speedScaled = Math.Abs(speedMult - 1.0f) > 0.001f;
+
+            float targetReloadTime;
+            float targetStatReloadTime;
+            if (speedScaled)
+            {
+                targetReloadTime = RoundReloadSeconds(modeReloadTime / speedMult, modeReloadTime);
+                targetStatReloadTime = RoundReloadSeconds(modeStatReload / speedMult, modeStatReload);
+            }
+            else if (modeModified)
+            {
+                targetReloadTime = RoundReloadSeconds(modeReloadTime, modeReloadTime);
+                targetStatReloadTime = RoundReloadSeconds(modeStatReload, modeStatReload);
+            }
+            else
+            {
+                targetReloadTime = orig.reloadTime;
+                targetStatReloadTime = baseStatReload;
+            }
+
+            bool modified = modeModified || speedScaled;
 
             props.reloadOneAtATime = targetReloadOneAtATime;
             props.reloadTime = targetReloadTime;
@@ -252,7 +290,64 @@ namespace CE_MagazineFed
                 def.SetStatBaseValue(CE_StatDefOf.ReloadTime, targetStatReloadTime);
             }
 
+            if (orig.hasUnderBarrel)
+            {
+                var ubProps = def.GetCompProperties<CompProperties_UnderBarrel>();
+                if (ubProps?.propsUnderBarrel != null)
+                {
+                    float targetUbReload = speedScaled
+                        ? RoundReloadSeconds(orig.origUnderBarrelReloadTime / speedMult, orig.origUnderBarrelReloadTime)
+                        : orig.origUnderBarrelReloadTime;
+                    ubProps.propsUnderBarrel.reloadTime = targetUbReload;
+                    if (Math.Abs(targetUbReload - orig.origUnderBarrelReloadTime) > 0.005f)
+                    {
+                        modified = true;
+                    }
+                }
+            }
+
             return modified;
+        }
+
+        /// <summary>
+        /// Resolves the effective base reload time (in seconds) for a live weapon instance:
+        /// - Respects active CE underbarrel mode (<see cref="CompUnderBarrel.usingUnderBarrel"/>) so an underbarrel
+        ///   launcher uses its own <c>propsUnderBarrel.reloadTime</c> rather than the main rifle's <c>ReloadTime</c> stat.
+        /// - Uses <c>CE_StatDefOf.ReloadTime</c> when <c>useEquipmentStatValues</c> is enabled (preserving weapon attachments).
+        /// - Multiplies by <c>ProjectilePropertiesCE.reloadTimeMultiplier</c> when present on the loaded/selected ammo.
+        /// </summary>
+        public static float ResolveWeaponBaseReloadTime(ThingWithComps weapon, CompAmmoUser compAmmo, AmmoDef ammoHint = null, float fallbackSeconds = 1.5f)
+        {
+            if (weapon == null) return fallbackSeconds;
+
+            var compUb = weapon.TryGetComp<CompUnderBarrel>();
+            bool inUnderBarrel = compUb != null && compUb.usingUnderBarrel;
+
+            float reloadTime = compAmmo?.Props?.reloadTime ?? fallbackSeconds;
+            if (!inUnderBarrel && (CE_Utility.GetPrimaryVerbPropsCE(weapon)?.useEquipmentStatValues ?? false))
+            {
+                reloadTime = weapon.GetStatValue(CE_StatDefOf.ReloadTime);
+            }
+
+            AmmoDef targetAmmo = ammoHint ?? compAmmo?.SelectedAmmo ?? compAmmo?.CurrentAmmo;
+            var ammoTypes = compAmmo?.CurAmmoSet?.ammoTypes;
+            if (targetAmmo != null && ammoTypes != null)
+            {
+                for (int i = 0; i < ammoTypes.Count; i++)
+                {
+                    var link = ammoTypes[i];
+                    if (link != null && link.ammo == targetAmmo)
+                    {
+                        if (link.projectile?.projectile is ProjectilePropertiesCE projProps && projProps.reloadTimeMultiplier > 0f)
+                        {
+                            reloadTime *= projProps.reloadTimeMultiplier;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            return Mathf.Max(0.01f, reloadTime);
         }
 
         /// <summary>

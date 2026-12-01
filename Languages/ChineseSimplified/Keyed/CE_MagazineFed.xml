@@ -15,6 +15,7 @@
   <CEMF_Settings_DefaultMagCount>新武器默认携带弹匣总数（含枪内）：{0}</CEMF_Settings_DefaultMagCount>
   <CEMF_Settings_TicksPerRound>闲时压弹耗时（每发）：{0} 秒</CEMF_Settings_TicksPerRound>
   <CEMF_Settings_FieldPackMult>战斗现场压弹耗时倍率：{0}x</CEMF_Settings_FieldPackMult>
+  <CEMF_Settings_ReloadSpeedMult>全局换弹速度倍率：{0}x（例：基准 4.0s → {1}s，精确至 0.1s，所有 CE 武器与阵营生效）</CEMF_Settings_ReloadSpeedMult>
   <CEMF_Settings_AutoProvision>自动免费配发空弹匣（按小人方案补足）</CEMF_Settings_AutoProvision>
   <CEMF_Settings_PreferRecycleMapMags>缺弹匣时优先捡取地面/仓库中的兼容现成弹匣（无现成弹匣再配发新的）</CEMF_Settings_PreferRecycleMapMags>
   <CEMF_Settings_PreventAutoPickupLooseAmmo>装备弹匣武器时不再自动拾取该武器对应的散装弹药（仅在压弹时按需取弹）</CEMF_Settings_PreventAutoPickupLooseAmmo>

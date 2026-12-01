@@ -15,6 +15,7 @@
   <CEMF_Settings_DefaultMagCount>Default Total Magazines per Weapon (incl. inserted): {0}</CEMF_Settings_DefaultMagCount>
   <CEMF_Settings_TicksPerRound>Idle Packing Time per Round: {0}s</CEMF_Settings_TicksPerRound>
   <CEMF_Settings_FieldPackMult>Combat Field-Packing Time Multiplier: {0}x</CEMF_Settings_FieldPackMult>
+  <CEMF_Settings_ReloadSpeedMult>Global Reload Speed Multiplier: {0}x (e.g. 4.0s → {1}s, rounded to 0.1s; all CE weapons &amp; factions)</CEMF_Settings_ReloadSpeedMult>
   <CEMF_Settings_AutoProvision>Auto-provision empty magazines according to pawn plan</CEMF_Settings_AutoProvision>
   <CEMF_Settings_PreferRecycleMapMags>Prefer picking up compatible magazines from ground/stockpiles before provisioning new ones</CEMF_Settings_PreferRecycleMapMags>
   <CEMF_Settings_PreventAutoPickupLooseAmmo>Stop pawns with magazine-fed weapons from auto-picking up loose ammo for those weapons</CEMF_Settings_PreventAutoPickupLooseAmmo>

@@ -54,6 +54,7 @@ namespace CE_MagazineFed
         public int defaultMagCount = 4;
         public float secondsPerRoundIdle = 0.15f;
         public float fieldPackTimeMultiplier = 2.0f;
+        public float reloadSpeedMultiplier = 1.0f;
         public bool autoProvisionEmptyMags = true;
         public bool preferRecycleMapMagazines = true;
         public bool preventAutoPickupLooseAmmo = true;
@@ -79,6 +80,7 @@ namespace CE_MagazineFed
         public int EmptyMagCleanupTicks => Mathf.Max(60, Mathf.RoundToInt(emptyMagCleanupSeconds * 60f));
         public float EffectiveMechPackingSpeedMult => Mathf.Clamp(Mathf.Round(mechPackingSpeedMultiplier * 2f) / 2f, 1f, 10f);
         public float EffectiveFixedMoveSpeed => Mathf.Clamp(Mathf.Round(fixedMoveWhileReloadSpeed * 20f) / 20f, 0.20f, 1.00f);
+        public float EffectiveReloadSpeedMultiplier => Mathf.Clamp((float)Math.Round(reloadSpeedMultiplier, 1, MidpointRounding.AwayFromZero), 0.5f, 3.0f);
 
         public WeaponFeedModeOverride GetWeaponOverride(ThingDef def)
         {
@@ -112,6 +114,7 @@ namespace CE_MagazineFed
             Scribe_Values.Look(ref defaultMagCount, "defaultMagCount", 4);
             Scribe_Values.Look(ref secondsPerRoundIdle, "secondsPerRoundIdle", 0.15f);
             Scribe_Values.Look(ref fieldPackTimeMultiplier, "fieldPackTimeMultiplier", 2.0f);
+            Scribe_Values.Look(ref reloadSpeedMultiplier, "reloadSpeedMultiplier", 1.0f);
             Scribe_Values.Look(ref autoProvisionEmptyMags, "autoProvisionEmptyMags", true);
             Scribe_Values.Look(ref preferRecycleMapMagazines, "preferRecycleMapMagazines", true);
             Scribe_Values.Look(ref preventAutoPickupLooseAmmo, "preventAutoPickupLooseAmmo", true);
@@ -134,6 +137,7 @@ namespace CE_MagazineFed
                 }
                 mechPackingSpeedMultiplier = Mathf.Clamp(Mathf.Round(mechPackingSpeedMultiplier * 2f) / 2f, 1f, 10f);
                 fixedMoveWhileReloadSpeed = Mathf.Clamp(Mathf.Round(fixedMoveWhileReloadSpeed * 20f) / 20f, 0.20f, 1.00f);
+                reloadSpeedMultiplier = Mathf.Clamp((float)Math.Round(reloadSpeedMultiplier, 1, MidpointRounding.AwayFromZero), 0.5f, 3.0f);
             }
         }
     }
@@ -252,6 +256,12 @@ namespace CE_MagazineFed
             base.DoSettingsWindowContents(inRect);
         }
 
+        public override void WriteSettings()
+        {
+            MagazineUtility.ApplyAllWeaponReloadOverrides();
+            base.WriteSettings();
+        }
+
         private static void DrawTabButton(Rect rect, string label, bool selected, Action onClick)
         {
             Color bg = selected ? new Color(0.24f, 0.28f, 0.34f, 1f) : new Color(0.14f, 0.16f, 0.19f, 0.95f);
@@ -270,7 +280,7 @@ namespace CE_MagazineFed
 
         private void DrawGeneralSettings(Rect inRect)
         {
-            Rect viewRect = new Rect(0f, 0f, inRect.width - 20f, 1020f);
+            Rect viewRect = new Rect(0f, 0f, inRect.width - 20f, 1080f);
             Widgets.BeginScrollView(inRect, ref generalScroll, viewRect);
 
             Listing_Standard listing = new Listing_Standard();
@@ -318,6 +328,17 @@ namespace CE_MagazineFed
 
             listing.Label("CEMF_Settings_FieldPackMult".Translate(Settings.fieldPackTimeMultiplier.ToString("0.0")));
             Settings.fieldPackTimeMultiplier = (float)Math.Round(listing.Slider(Settings.fieldPackTimeMultiplier, 1.0f, 5.0f), 1);
+
+            float curReloadSpeedMult = Settings.EffectiveReloadSpeedMultiplier;
+            float previewReloadSec = MagazineUtility.RoundReloadSeconds(4.0f / curReloadSpeedMult, 4.0f);
+            listing.Label("CEMF_Settings_ReloadSpeedMult".Translate(curReloadSpeedMult.ToString("0.0"), previewReloadSec.ToString("0.0")));
+            float rawReloadSpeed = listing.Slider(curReloadSpeedMult, 0.5f, 3.0f);
+            float snappedReloadSpeed = Mathf.Clamp((float)Math.Round(rawReloadSpeed, 1, MidpointRounding.AwayFromZero), 0.5f, 3.0f);
+            if (Math.Abs(snappedReloadSpeed - curReloadSpeedMult) > 0.001f)
+            {
+                Settings.reloadSpeedMultiplier = snappedReloadSpeed;
+                MagazineUtility.ApplyAllWeaponReloadOverrides();
+            }
 
             listing.Gap(10f);
             listing.CheckboxLabeled("CEMF_Settings_AutoProvision".Translate(), ref Settings.autoProvisionEmptyMags);
@@ -635,6 +656,17 @@ namespace CE_MagazineFed
     {
         static CEMF_StartupInjector()
         {
+            InjectMissingWeaponMagazineComps();
+            MagazineUtility.CacheOriginalWeaponPropsAndApplyOverrides();
+            LongEventHandler.ExecuteWhenFinished(() =>
+            {
+                InjectMissingWeaponMagazineComps();
+                MagazineUtility.CacheOriginalWeaponPropsAndApplyOverrides();
+            });
+        }
+
+        public static void InjectMissingWeaponMagazineComps()
+        {
             int added = 0;
             foreach (ThingDef def in DefDatabase<ThingDef>.AllDefsListForReading)
             {
@@ -657,8 +689,6 @@ namespace CE_MagazineFed
             {
                 Log.Message($"[CE_MagazineFed] Fallback-injected CompProperties_WeaponMagazine into {added} additional weapon defs.");
             }
-            MagazineUtility.CacheOriginalWeaponPropsAndApplyOverrides();
-            LongEventHandler.ExecuteWhenFinished(MagazineUtility.CacheOriginalWeaponPropsAndApplyOverrides);
         }
     }
 }

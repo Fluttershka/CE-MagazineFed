@@ -111,15 +111,11 @@ namespace CE_MagazineFed
             };
             waitToil.defaultCompleteMode = ToilCompleteMode.Delay;
 
-            float reloadTime = CompAmmo?.Props?.reloadTime ?? 1.5f;
-            if (CE_Utility.GetPrimaryVerbPropsCE(Weapon)?.useEquipmentStatValues ?? false)
-            {
-                reloadTime = Weapon.GetStatValue(CE_StatDefOf.ReloadTime);
-            }
+            float reloadTime = MagazineUtility.ResolveWeaponBaseReloadTime(Weapon, CompAmmo, IsEjectOnly ? CompAmmo?.CurrentAmmo : TargetMag?.NextRound, 1.5f);
             float reloadFactor = Weapon.GetStatValue(CE_StatDefOf.CE_RangedWeapon_ReloadFactor);
             float pawnReloadSpeed = Mathf.Max(0.1f, pawn.GetStatValue(CE_StatDefOf.ReloadSpeed));
             float mult = IsEjectOnly ? 0.35f : 1.0f;
-            int minTicks = IsEjectOnly ? 12 : 15;
+            int minTicks = 6;
             waitToil.defaultDuration = Mathf.Max(minTicks, Mathf.CeilToInt(GenTicks.SecondsToTicks(reloadTime * mult) * reloadFactor / pawnReloadSpeed));
 
             yield return waitToil.WithProgressBarToilDelay(TargetIndex.A);
