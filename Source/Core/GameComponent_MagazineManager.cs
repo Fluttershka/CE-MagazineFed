@@ -375,8 +375,9 @@ namespace CE_MagazineFed
                 }
                 compInv?.UpdateInventory();
             }
-            // Remove excess EMPTY magazines if player lowered targetTotalMags
-            else if (totalOwned > config.targetTotalMags)
+            // Remove excess EMPTY magazines if player lowered targetTotalMags (only when auto-provisioning is enabled;
+            // when disabled, empty magazines are scarce physical items and must not be silently destroyed)
+            else if ((CE_MagazineFedMod.Settings?.autoProvisionEmptyMags ?? true) && totalOwned > config.targetTotalMags)
             {
                 int excess = totalOwned - config.targetTotalMags;
                 for (int i = invMags.Count - 1; i >= 0 && excess > 0; i--)

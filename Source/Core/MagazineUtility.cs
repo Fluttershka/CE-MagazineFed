@@ -796,6 +796,24 @@ namespace CE_MagazineFed
                 return false;
             }
 
+            var mgr = GameComponent_MagazineManager.Instance;
+            if (mgr != null)
+            {
+                // Normalize magazine slot assignments and clear excess empty shells without pre-creating new empty mags
+                var weapons = GetManagedWeapons(pawn);
+                var normalizedConfigs = new HashSet<PawnWeaponAmmoConfig>();
+                for (int i = 0; i < weapons.Count; i++)
+                {
+                    var ca = weapons[i].TryGetComp<CompAmmoUser>();
+                    if (!IsMagazineFedWeapon(ca)) continue;
+                    var cfg = mgr.GetOrCreateConfig(pawn, ca);
+                    if (cfg != null && normalizedConfigs.Add(cfg))
+                    {
+                        mgr.EnsureMagazinesForConfig(pawn, cfg, allowCreateNew: false);
+                    }
+                }
+            }
+
             if (allowDraftedInvPack)
             {
                 if (!JobGiver_PackMagazines.HasInventoryOnlyPackingWork(pawn))
@@ -816,7 +834,6 @@ namespace CE_MagazineFed
                 return draftedAccepted;
             }
 
-            var mgr = GameComponent_MagazineManager.Instance;
             if (!JobGiver_PackMagazines.HasActionablePackingWork(pawn))
             {
                 if (showMessages)
