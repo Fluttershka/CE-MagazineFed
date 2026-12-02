@@ -73,7 +73,7 @@
 <Patch>
   <Operation Class="PatchOperationFindMod">
     <mods>
-      <li>Combat Extended - Magazine Fed</li>
+      <li>kuwa.ce.magazinefed</li>
     </mods>
     <match Class="PatchOperationConditional">
       <xpath>Defs/ThingDef[defName="YourMod_DoubleBarrelShotgun"]/modExtensions</xpath>

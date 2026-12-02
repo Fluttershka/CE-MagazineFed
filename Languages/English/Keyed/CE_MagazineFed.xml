@@ -179,4 +179,5 @@
   <CEMF_UI_Confirm>OK</CEMF_UI_Confirm>
   <CEMF_UI_Cancel>Cancel</CEMF_UI_Cancel>
   <CEMF_UI_SummaryNeed>Total ammo needed for all plans: {0}</CEMF_UI_SummaryNeed>
+  <CEMF_Mote_UnloadingMag>Unloading {0}</CEMF_Mote_UnloadingMag>
 </LanguageData>

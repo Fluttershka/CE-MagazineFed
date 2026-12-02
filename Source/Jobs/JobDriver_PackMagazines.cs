@@ -95,8 +95,26 @@ namespace CE_MagazineFed
                 if (cfg == null || !checkedConfigs.Add(cfg)) continue;
 
                 var invMags = MagazineUtility.GetMagazinesInInventory(pawn, cfg.ammoSet, cfg.capacity);
-                var cm = weapons[w].TryGetComp<CompWeaponMagazine>();
-                int inGun = (cm != null && cm.hasInsertedMagazine) ? 1 : 0;
+                int inGun = 0;
+                for (int k = 0; k < weapons.Count; k++)
+                {
+                    var wCa = weapons[k].TryGetComp<CompAmmoUser>();
+                    var wCm = weapons[k].TryGetComp<CompWeaponMagazine>();
+                    if (wCm == null) continue;
+                    if (wCa != null && MagazineUtility.IsMagazineFedWeapon(wCa)
+                        && MagazineUtility.AreAmmoSetsEquivalent(wCa.CurAmmoSet, cfg.ammoSet)
+                        && wCa.MagSize == cfg.capacity
+                        && wCm.hasInsertedMagazine)
+                    {
+                        inGun++;
+                    }
+                    if (wCm.hasStoredBarrelState && wCm.storedHasInsertedMagazine
+                        && MagazineUtility.AreAmmoSetsEquivalent(wCm.storedInsertedMagAmmoSet, cfg.ammoSet)
+                        && wCm.storedInsertedMagCapacity == cfg.capacity)
+                    {
+                        inGun++;
+                    }
+                }
                 if ((invMags.Count + inGun) >= cfg.targetTotalMags) continue;
 
                 var found = GameComponent_MagazineManager.FindBestCompatibleMapMagazine(pawn, cfg.ammoSet, cfg.capacity);
@@ -164,7 +182,7 @@ namespace CE_MagazineFed
         /// <summary>
         /// Checks if a magazine can accept at least one planned round right now from pawn inventory.
         /// </summary>
-        private bool TrySelectNextMagAndRound(out Thing_CEMagazine mag, out AmmoPlan plan, out AmmoDef nextAmmo, out bool insertAtFront)
+        private bool TrySelectNextMagAndRound(out Thing_CEMagazine mag, out AmmoPlan plan, out AmmoDef nextAmmo, out bool insertAtFront, bool allowUnloadMismatch = true)
         {
             mag = null;
             plan = null;
@@ -210,6 +228,14 @@ namespace CE_MagazineFed
                         AmmoDef firstSlot = p.slots[0];
                         bool canStartPlan = firstSlot != null && (MagazineUtility.CountLooseAmmoInInventory(pawn, firstSlot) > 0 || m.rounds.Contains(firstSlot));
                         if (!canStartPlan) continue;
+                        if (!allowUnloadMismatch)
+                        {
+                            mag = m;
+                            plan = p;
+                            nextAmmo = firstSlot;
+                            insertAtFront = false;
+                            return true;
+                        }
                         m.UnloadAllRounds(pawn);
                         madeAnyProgress = true;
                     }
@@ -511,6 +537,7 @@ namespace CE_MagazineFed
 
         private void ReinsertBestMagazinesIntoWeapons()
         {
+            if (pawn == null || pawn.Dead || pawn.Destroyed) return;
             var mgr = GameComponent_MagazineManager.Instance;
             if (mgr == null) return;
 
@@ -523,7 +550,7 @@ namespace CE_MagazineFed
 
                 if (!cm.hasInsertedMagazine || cm.loadedRounds.Count == 0)
                 {
-                    var best = MagazineUtility.FindBestLoadedMagazine(pawn, ca.CurAmmoSet, ca.MagSize, preferredComposition: null, minLoadedCountExclusive: 0);
+                    var best = MagazineUtility.FindBestLoadedMagazine(pawn, ca, minLoadedCountExclusive: 0);
                     if (best != null)
                     {
                         cm.InsertMagazine(best, pawn);
@@ -550,10 +577,19 @@ namespace CE_MagazineFed
                 this.FailOn(ShouldAbortMechPacking);
             }
 
-            // Ensure weapons always have a magazine seated back even if the job is interrupted!
+            // Re-seat magazines on normal completion or non-drafted interruption (prevent drafted 0-tick reload exploit),
+            // and always register cooldown if the job ended early with zero progress.
             AddFinishAction(cond =>
             {
-                ReinsertBestMagazinesIntoWeapons();
+                if (pawn == null || pawn.Dead || pawn.Destroyed) return;
+                if (cond == JobCondition.Succeeded || !pawn.Drafted)
+                {
+                    ReinsertBestMagazinesIntoWeapons();
+                }
+                if (cond != JobCondition.Succeeded && !madeAnyProgress && roundsPackedCount <= 0)
+                {
+                    JobGiver_PackMagazines.NotifyNoProgress(pawn);
+                }
             });
 
             // Phase 1: Normalize existing mags (without creating free mags yet) and recycle compatible map mags FIRST
@@ -595,8 +631,19 @@ namespace CE_MagazineFed
             findMapMagToil.defaultCompleteMode = ToilCompleteMode.Instant;
             yield return findMapMagToil;
 
-            Toil gotoMapMagToil = Toils_Goto.GotoThing(TargetIndex.C, PathEndMode.ClosestTouch)
-                .FailOnDespawnedNullOrForbidden(TargetIndex.C);
+            Toil gotoMapMagToil = Toils_Goto.GotoThing(TargetIndex.C, PathEndMode.ClosestTouch);
+            gotoMapMagToil.AddPreTickAction(() =>
+            {
+                if (currentPickupMag == null || currentPickupMag.Destroyed || !currentPickupMag.Spawned || currentPickupMag.IsForbidden(pawn))
+                {
+                    if (currentPickupMag != null && pawn.Map?.reservationManager != null)
+                    {
+                        pawn.Map.reservationManager.Release(currentPickupMag, pawn, job);
+                    }
+                    currentPickupMag = null;
+                    JumpToToil(findMapMagToil);
+                }
+            });
             yield return gotoMapMagToil;
 
             Toil pickupMapMagToil = new Toil();
@@ -629,7 +676,7 @@ namespace CE_MagazineFed
             pickupMapMagToil.defaultCompleteMode = ToilCompleteMode.Instant;
             yield return pickupMapMagToil;
 
-            yield return Toils_Jump.JumpIf(findMapMagToil, () => magPickupTripsDone < MaxMagPickupTrips && FindNextMapMagazineToRecycle(out _));
+            yield return Toils_Jump.JumpIf(findMapMagToil, () => magPickupTripsDone < MaxMagPickupTrips && madeAnyProgress);
 
             // Phase 1.5: Provision any missing empty mags into inventory (keeping weapon's inserted magazine seated during stockpile walk!)
             yield return afterRecycleLabel;
@@ -671,27 +718,51 @@ namespace CE_MagazineFed
             findPickupToil.defaultCompleteMode = ToilCompleteMode.Instant;
             yield return findPickupToil;
 
-            Toil gotoAmmoToil = Toils_Goto.GotoThing(TargetIndex.B, PathEndMode.ClosestTouch)
-                .FailOnDespawnedNullOrForbidden(TargetIndex.B);
+            Toil gotoAmmoToil = Toils_Goto.GotoThing(TargetIndex.B, PathEndMode.ClosestTouch);
+            gotoAmmoToil.AddPreTickAction(() =>
+            {
+                if (currentPickupThing == null || currentPickupThing.Destroyed || !currentPickupThing.Spawned || currentPickupThing.IsForbidden(pawn))
+                {
+                    if (currentPickupThing != null && pawn.Map?.reservationManager != null)
+                    {
+                        pawn.Map.reservationManager.Release(currentPickupThing, pawn, job);
+                    }
+                    currentPickupThing = null;
+                    JumpToToil(findPickupToil);
+                }
+            });
             yield return gotoAmmoToil;
 
             Toil pickupAmmoToil = new Toil();
             pickupAmmoToil.initAction = () =>
             {
                 pickupTripsDone++;
-                if (currentPickupThing == null || currentPickupThing.Destroyed || !currentPickupThing.Spawned)
+                Thing targetStack = currentPickupThing;
+                currentPickupThing = null;
+                if (targetStack != null && pawn.Map?.reservationManager != null)
+                {
+                    pawn.Map.reservationManager.Release(targetStack, pawn, job);
+                }
+                if (targetStack == null || targetStack.Destroyed || !targetStack.Spawned)
                 {
                     return;
                 }
                 var compInv = pawn.TryGetComp<CompInventory>();
-                int take = Math.Min(currentPickupCount, currentPickupThing.stackCount);
-                if (compInv != null && compInv.CanFitInInventory(currentPickupThing, out int fit))
+                int take = Math.Min(currentPickupCount, targetStack.stackCount);
+                if (compInv != null)
                 {
-                    take = Math.Min(take, fit);
+                    if (compInv.CanFitInInventory(targetStack, out int fit))
+                    {
+                        take = Math.Min(take, fit);
+                    }
+                    else
+                    {
+                        take = 0;
+                    }
                 }
                 if (take > 0)
                 {
-                    Thing taken = currentPickupThing.SplitOff(take);
+                    Thing taken = targetStack.SplitOff(take);
                     if (pawn.inventory.innerContainer.TryAdd(taken, true))
                     {
                         madeAnyProgress = true;
@@ -702,17 +773,12 @@ namespace CE_MagazineFed
                     }
                     compInv?.UpdateInventory();
                 }
-                if (pawn.Map?.reservationManager != null)
-                {
-                    pawn.Map.reservationManager.Release(currentPickupThing, pawn, job);
-                }
-                currentPickupThing = null;
             };
             pickupAmmoToil.defaultCompleteMode = ToilCompleteMode.Instant;
             yield return pickupAmmoToil;
 
-            // Loop back to check if more ammo types need picking up
-            yield return Toils_Jump.JumpIf(findPickupToil, () => pickupTripsDone < MaxPickupTrips && FindNextStockpilePickup(out _, out _));
+            // Loop back to check if more ammo types need picking up (findPickupToil jumps to packStartLabel if none)
+            yield return Toils_Jump.JumpIf(findPickupToil, () => pickupTripsDone < MaxPickupTrips);
 
             // Phase 3: Now that pawn has finished fetching ammo, eject mismatched inserted mags (if improvable) and pack round-by-round
             yield return packStartLabel;
@@ -751,7 +817,7 @@ namespace CE_MagazineFed
                 }
                 totalRoundsToPackEstimate = Math.Max(1, roundsPackedCount + est);
 
-                if (TrySelectNextMagAndRound(out _, out _, out _, out _) && pawn.Map != null)
+                if (TrySelectNextMagAndRound(out _, out _, out _, out _, allowUnloadMismatch: false) && pawn.Map != null)
                 {
                     MoteMaker.ThrowText(pawn.Position.ToVector3Shifted(), pawn.Map, "CEMF_Mote_PackingMag".Translate());
                 }
@@ -759,6 +825,7 @@ namespace CE_MagazineFed
             packMoteToil.defaultCompleteMode = ToilCompleteMode.Instant;
             yield return packMoteToil;
 
+            Toil afterPackLabel = Toils_General.Label();
             Toil packOneRoundToil = new Toil { actor = pawn };
 
             packOneRoundToil.initAction = () =>
@@ -767,11 +834,11 @@ namespace CE_MagazineFed
                 {
                     packOneRoundToil.actor.pather?.StopDead();
                 }
-                if (!TrySelectNextMagAndRound(out currentPackingMag, out currentPackingPlan, out _, out _))
+                if (!TrySelectNextMagAndRound(out currentPackingMag, out currentPackingPlan, out _, out _, allowUnloadMismatch: true))
                 {
                     currentPackingMag = null;
                     pendingBatchCount = 1;
-                    ReadyForNextToil();
+                    JumpToToil(afterPackLabel);
                     return;
                 }
                 int maxPackable = Math.Max(1, CountConsecutivePackableRounds(currentPackingMag, currentPackingPlan, 25));
@@ -779,7 +846,12 @@ namespace CE_MagazineFed
                 ticksLeftThisToil = packOneRoundToil.defaultDuration;
             };
             packOneRoundToil.defaultCompleteMode = ToilCompleteMode.Delay;
-            packOneRoundToil.AddFinishAction(() =>
+            yield return packOneRoundToil.WithProgressBar(TargetIndex.A, () =>
+                Mathf.Clamp01((float)roundsPackedCount / Math.Max(1, totalRoundsToPackEstimate)));
+
+            // Commit packed rounds only after the delay toil completes cleanly (never on cancel/interrupt)
+            Toil packCommitToil = new Toil();
+            packCommitToil.initAction = () =>
             {
                 if (currentPackingMag == null || currentPackingMag.Destroyed) return;
                 AmmoPlan plan = currentPackingPlan ?? ResolvePlanForMag(currentPackingMag);
@@ -824,12 +896,14 @@ namespace CE_MagazineFed
                     madeAnyProgress = true;
                     MagazineUtility.TryApplyPackingThumbInjury(pawn, isFieldPacking: false);
                 }
-            });
-            yield return packOneRoundToil.WithProgressBar(TargetIndex.A, () =>
-                Mathf.Clamp01((float)roundsPackedCount / Math.Max(1, totalRoundsToPackEstimate)));
+            };
+            packCommitToil.defaultCompleteMode = ToilCompleteMode.Instant;
+            yield return packCommitToil;
 
             // Continue packing until all magazines match their plans or no more planned rounds are in inventory
-            yield return Toils_Jump.JumpIf(packOneRoundToil, () => TrySelectNextMagAndRound(out _, out _, out _, out _));
+            yield return Toils_Jump.JumpIf(packOneRoundToil, () => TrySelectNextMagAndRound(out _, out _, out _, out _, allowUnloadMismatch: false));
+
+            yield return afterPackLabel;
 
             // Re-seat best magazines and refresh bulk BEFORE checking for another pickup wave
             Toil waveSeatToil = new Toil();
@@ -844,8 +918,7 @@ namespace CE_MagazineFed
             // If packing rounds freed carry bulk for tight inventories, loop back for another pickup wave
             yield return Toils_Jump.JumpIf(findPickupToil, () =>
                 roundsPackedThisWave > 0
-                && pickupTripsDone < MaxPickupTrips
-                && FindNextStockpilePickup(out _, out _));
+                && pickupTripsDone < MaxPickupTrips);
 
             // Phase 4: Re-insert best magazine into weapon & refresh inventory
             Toil finishToil = new Toil();

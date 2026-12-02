@@ -218,6 +218,19 @@ namespace CE_MagazineFed
             }
         }
 
+        public static bool UnregisterAmmoSetTexture(string ammoSetDefName, int? capacity = null)
+        {
+            if (string.IsNullOrEmpty(ammoSetDefName)) return false;
+            lock (RegistryLock)
+            {
+                bool removed = capacity.HasValue
+                    ? AmmoSetNameCapacityRegistry.Remove(new AmmoSetNameCapacityKey(ammoSetDefName, capacity.Value))
+                    : AmmoSetNameRegistry.Remove(ammoSetDefName);
+                if (removed) visualRegistryVersion++;
+                return removed;
+            }
+        }
+
         public static void RegisterResolver(MagazineVisualResolver resolver, int priority = 0)
         {
             if (resolver == null) throw new ArgumentNullException(nameof(resolver));
@@ -339,12 +352,23 @@ namespace CE_MagazineFed
             if (ammoSet != null)
             {
                 AmmoSetDef canonicalSet = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
-                if (TryResolveAmmoSetVisual(ammoSet, capacity, isEmpty, out visual))
+                // 5. Runtime C# AmmoSet registrations (exact set, then canonical set)
+                if (TryResolveAmmoSetRegistry(ammoSet, capacity, isEmpty, out visual))
                 {
                     return true;
                 }
                 if (canonicalSet != null && canonicalSet != ammoSet
-                    && TryResolveAmmoSetVisual(canonicalSet, capacity, isEmpty, out visual))
+                    && TryResolveAmmoSetRegistry(canonicalSet, capacity, isEmpty, out visual))
+                {
+                    return true;
+                }
+                // 6. AmmoSetDef XML MagazineTextureExtension (exact set, then canonical set)
+                if (TryResolveAmmoSetXmlExtension(ammoSet, capacity, isEmpty, out visual))
+                {
+                    return true;
+                }
+                if (canonicalSet != null && canonicalSet != ammoSet
+                    && TryResolveAmmoSetXmlExtension(canonicalSet, capacity, isEmpty, out visual))
                 {
                     return true;
                 }
@@ -354,7 +378,7 @@ namespace CE_MagazineFed
             return false;
         }
 
-        private static bool TryResolveAmmoSetVisual(AmmoSetDef ammoSet, int capacity, bool isEmpty, out MagazineVisualInfo visual)
+        private static bool TryResolveAmmoSetRegistry(AmmoSetDef ammoSet, int capacity, bool isEmpty, out MagazineVisualInfo visual)
         {
             visual = default;
             if (ammoSet == null) return false;
@@ -384,8 +408,13 @@ namespace CE_MagazineFed
                     return true;
                 }
             }
+            return false;
+        }
 
-            // 6. AmmoSetDef XML MagazineTextureExtension
+        private static bool TryResolveAmmoSetXmlExtension(AmmoSetDef ammoSet, int capacity, bool isEmpty, out MagazineVisualInfo visual)
+        {
+            visual = default;
+            if (ammoSet == null) return false;
             var ammoTexExt = ammoSet.GetModExtension<MagazineTextureExtension>();
             if (ammoTexExt != null && ammoTexExt.TryResolveVisual(capacity, isEmpty, out visual)
                 && !string.IsNullOrEmpty(visual.ResolveTexPath(isEmpty)))
@@ -455,16 +484,20 @@ namespace CE_MagazineFed
             string candidate = visual.ResolveTexPath(isEmpty);
             if (!string.IsNullOrEmpty(candidate))
             {
-                Texture2D tex = ContentFinder<Texture2D>.Get(candidate, reportFailure: false);
-                if (tex != null)
+                if (!IsKnownMissingTexture(candidate))
                 {
-                    icon = tex;
-                    color = MagazineVisualInfo.NormalizeColor(visual.color);
-                    return true;
+                    Texture2D tex = ContentFinder<Texture2D>.Get(candidate, reportFailure: false);
+                    if (tex != null)
+                    {
+                        icon = tex;
+                        color = MagazineVisualInfo.NormalizeColor(visual.color);
+                        return true;
+                    }
+                    WarnMissingTextureOnce(candidate, weaponDef, ammoSet);
                 }
-                WarnMissingTextureOnce(candidate, weaponDef, ammoSet);
 
-                if (isEmpty && !string.IsNullOrEmpty(visual.texPath) && !string.Equals(candidate, visual.texPath, StringComparison.Ordinal))
+                if (isEmpty && !string.IsNullOrEmpty(visual.texPath) && !string.Equals(candidate, visual.texPath, StringComparison.Ordinal)
+                    && !IsKnownMissingTexture(visual.texPath))
                 {
                     Texture2D fallbackTex = ContentFinder<Texture2D>.Get(visual.texPath, reportFailure: false);
                     if (fallbackTex != null)
@@ -492,6 +525,15 @@ namespace CE_MagazineFed
         public static Texture2D GetMagazineIcon(ThingDef weaponDef, AmmoSetDef ammoSet, int capacity, bool isEmpty = false)
         {
             return GetMagazineIcon(weaponDef, ammoSet, capacity, isEmpty, out _);
+        }
+
+        private static bool IsKnownMissingTexture(string texPath)
+        {
+            if (string.IsNullOrEmpty(texPath)) return true;
+            lock (RegistryLock)
+            {
+                return WarnedMissingTexPaths.Contains(texPath);
+            }
         }
 
         private static void WarnMissingTextureOnce(string texPath, ThingDef weaponDef, AmmoSetDef ammoSet)

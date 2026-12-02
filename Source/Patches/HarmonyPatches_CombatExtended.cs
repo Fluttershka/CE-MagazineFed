@@ -14,17 +14,47 @@ namespace CE_MagazineFed
 {
     internal static class CE_Reflection
     {
-        public static readonly AccessTools.FieldRef<CompAmmoUser, int> LastReloadJobTick =
-            AccessTools.FieldRefAccess<CompAmmoUser, int>("_lastReloadJobTick");
+        private static readonly AccessTools.FieldRef<CompAmmoUser, int> lastReloadJobTickRef;
+        private static readonly FastInvokeHandler doOutOfAmmoActionHandler;
+        public static readonly System.Reflection.FieldInfo RgStanceField;
 
-        public static readonly FastInvokeHandler DoOutOfAmmoAction =
-            MethodInvoker.GetHandler(AccessTools.Method(typeof(CompAmmoUser), "DoOutOfAmmoAction"));
+        static CE_Reflection()
+        {
+            var lastTickField = AccessTools.Field(typeof(CompAmmoUser), "_lastReloadJobTick");
+            if (lastTickField != null)
+            {
+                lastReloadJobTickRef = AccessTools.FieldRefAccess<CompAmmoUser, int>(lastTickField);
+            }
 
-        public static readonly AccessTools.FieldRef<CompAmmoUser, AmmoDef> CurrentAmmoInt =
-            AccessTools.FieldRefAccess<CompAmmoUser, AmmoDef>("currentAmmoInt");
+            var doOutOfAmmoMethod = AccessTools.Method(typeof(CompAmmoUser), "DoOutOfAmmoAction");
+            if (doOutOfAmmoMethod != null)
+            {
+                doOutOfAmmoActionHandler = MethodInvoker.GetHandler(doOutOfAmmoMethod);
+            }
 
-        public static readonly System.Reflection.FieldInfo RgStanceField =
-            AccessTools.Field(typeof(CompAmmoUser), "rgStance");
+            RgStanceField = AccessTools.Field(typeof(CompAmmoUser), "rgStance");
+        }
+
+        public static int GetLastReloadJobTick(CompAmmoUser comp)
+        {
+            return (comp != null && lastReloadJobTickRef != null) ? lastReloadJobTickRef(comp) : -1;
+        }
+
+        public static void SetLastReloadJobTick(CompAmmoUser comp, int tick)
+        {
+            if (comp != null && lastReloadJobTickRef != null)
+            {
+                lastReloadJobTickRef(comp) = tick;
+            }
+        }
+
+        public static void InvokeDoOutOfAmmoAction(CompAmmoUser comp)
+        {
+            if (comp != null && doOutOfAmmoActionHandler != null)
+            {
+                doOutOfAmmoActionHandler(comp, Array.Empty<object>());
+            }
+        }
 
         public static Type GetRgStance() => RgStanceField?.GetValue(null) as Type;
     }
@@ -79,10 +109,10 @@ namespace CE_MagazineFed
             }
             if (MagazineUtility.IsMagazineFedWeapon(__instance))
             {
-                cm.hasInsertedMagazine = true;
-                cm.insertedMagAmmoSet = __instance.CurAmmoSet;
-                cm.insertedMagCapacity = __instance.MagSize;
-                cm.insertedMagSourceWeaponDef = __instance.parent?.def;
+                cm.hasInsertedMagazine = __instance.CurMagCount > 0;
+                cm.insertedMagAmmoSet = __instance.CurMagCount > 0 ? __instance.CurAmmoSet : null;
+                cm.insertedMagCapacity = __instance.CurMagCount > 0 ? __instance.MagSize : 0;
+                cm.insertedMagSourceWeaponDef = __instance.CurMagCount > 0 ? __instance.parent?.def : null;
             }
         }
     }
@@ -146,7 +176,7 @@ namespace CE_MagazineFed
             }
             AmmoDef curAmmo = __instance.CurrentAmmo ?? __instance.SelectedAmmo;
             int inMags = MagazineUtility.CountRoundsOfDefInInventoryMagazines(__instance.Holder, __instance.CurAmmoSet, __instance.MagSize, curAmmo);
-            if (inMags == 0 && curAmmo != null)
+            if (inMags == 0 && curAmmo != null && MagazineUtility.CanFieldPackMagazine(__instance.Holder, __instance))
             {
                 inMags = MagazineUtility.CountLooseAmmoInInventory(__instance.Holder, curAmmo);
             }
@@ -300,7 +330,7 @@ namespace CE_MagazineFed
 
             var cm = __instance.parent.TryGetComp<CompWeaponMagazine>();
             Thing_CEMagazine chosen = cm?.pendingSelectedMag;
-            if (chosen != null && (chosen.Destroyed || chosen.IsEmpty || !holder.inventory.innerContainer.Contains(chosen)))
+            if (chosen != null && (chosen.Destroyed || chosen.IsEmpty || holder.inventory?.innerContainer == null || !holder.inventory.innerContainer.Contains(chosen)))
             {
                 chosen = null;
             }
@@ -386,7 +416,7 @@ namespace CE_MagazineFed
                 return false;
             }
 
-            int lastTick = CE_Reflection.LastReloadJobTick(__instance);
+            int lastTick = CE_Reflection.GetLastReloadJobTick(__instance);
             if (lastTick == GenTicks.TicksGame)
             {
                 if (cm != null)
@@ -404,7 +434,7 @@ namespace CE_MagazineFed
 
                 Job ejectJob = JobMaker.MakeJob(CEMF_DefOf.CEMF_ReloadMagazine, wielder, __instance.parent);
                 ejectJob.count = 1;
-                CE_Reflection.LastReloadJobTick(__instance) = GenTicks.TicksGame;
+                CE_Reflection.SetLastReloadJobTick(__instance, GenTicks.TicksGame);
                 ejectJob.playerForced = true;
                 MoveWhileReloadUtility.StartJobPreservingMove(wielder, ejectJob, useOrderedJob: false);
                 return false;
@@ -417,15 +447,15 @@ namespace CE_MagazineFed
                     cm.pendingSelectedMag = null;
                     cm.pendingManualMagChoice = false;
                 }
-                CE_Reflection.DoOutOfAmmoAction(__instance, Array.Empty<object>());
+                CE_Reflection.InvokeDoOutOfAmmoAction(__instance);
                 return false;
             }
 
             Job job = __instance.TryMakeReloadJob();
             if (job != null)
             {
-                CE_Reflection.LastReloadJobTick(__instance) = GenTicks.TicksGame;
-                job.playerForced = true;
+                CE_Reflection.SetLastReloadJobTick(__instance, GenTicks.TicksGame);
+                job.playerForced = wielder.Faction == Faction.OfPlayer && wielder.Drafted;
                 MoveWhileReloadUtility.StartJobPreservingMove(wielder, job, useOrderedJob: false, cancelBusyStances: false);
             }
             if (cm != null)
@@ -516,6 +546,12 @@ namespace CE_MagazineFed
         {
             if (!MagazineUtility.ShouldUseMagazineSystem(__instance)) return true;
 
+            if (MagazineUtility.IsMagazineFedWeapon(__instance))
+            {
+                // Block direct loose-ammo insertion into magazine-fed weapons
+                return false;
+            }
+
             // Single-load multi-capacity weapons (e.g. pump shotgun): insert round into exact firing-order slot!
             if (MagazineUtility.IsSingleLoadMultiCapacityWeapon(__instance))
             {
@@ -532,7 +568,7 @@ namespace CE_MagazineFed
                 {
                     if (!__instance.TryFindAmmoInInventory(out ammoThing))
                     {
-                        CE_Reflection.DoOutOfAmmoAction(__instance, Array.Empty<object>());
+                        CE_Reflection.InvokeDoOutOfAmmoAction(__instance);
                         return false;
                     }
                     fromInv = true;
@@ -622,7 +658,8 @@ namespace CE_MagazineFed
                 {
                     foreach (Pawn other in pawn.Map.mapPawns.AllPawnsSpawned)
                     {
-                        if (other.Position.InHorDistOf(pawn.Position, primaryComp.SafeDistanceToReload)
+                        if (!other.Downed && !other.Dead
+                            && other.Position.InHorDistOf(pawn.Position, primaryComp.SafeDistanceToReload)
                             && !other.IsPsychologicallyInvisible()
                             && other.HostileTo(pawn))
                         {
@@ -701,6 +738,23 @@ namespace CE_MagazineFed
                 }
             }
 
+            // If any unmanaged (e.g. single-shot or VanillaCE) weapon in inventory still needs reloading, let vanilla CheckReload handle it
+            if (!pawn.Drafted)
+            {
+                var compInv = pawn.TryGetComp<CompInventory>();
+                if (compInv != null)
+                {
+                    for (int i = 0; i < compInv.rangedWeaponList.Count; i++)
+                    {
+                        var ca = compInv.rangedWeaponList[i].TryGetComp<CompAmmoUser>();
+                        if (ca != null && !MagazineUtility.IsManagedWeapon(ca) && ca.CurMagCount < ca.MagSize && ca.HasAmmo)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
             __result = null;
             return false;
         }
@@ -758,6 +812,19 @@ namespace CE_MagazineFed
                     {
                         __result = 9.1f;
                         return false;
+                    }
+                }
+            }
+
+            var compInv = pawn.TryGetComp<CompInventory>();
+            if (compInv != null)
+            {
+                for (int i = 0; i < compInv.rangedWeaponList.Count; i++)
+                {
+                    var ca = compInv.rangedWeaponList[i].TryGetComp<CompAmmoUser>();
+                    if (ca != null && !MagazineUtility.IsManagedWeapon(ca) && ca.CurMagCount < ca.MagSize && ca.HasAmmo)
+                    {
+                        return true;
                     }
                 }
             }
@@ -1022,7 +1089,7 @@ namespace CE_MagazineFed
                         }));
                     }
                 }
-                else if (MagazineUtility.HasCompatibleLooseAmmoInInventory(wielder, ca.CurAmmoSet))
+                else if (MagazineUtility.CanFieldPackMagazine(wielder, ca))
                 {
                     options.Add(new FloatMenuOption("CEMF_Menu_FieldPack".Translate(), () =>
                     {
@@ -1418,6 +1485,7 @@ namespace CE_MagazineFed
     {
         public static void Postfix(GizmoAmmoStatus __instance, Vector2 topLeft, float maxWidth)
         {
+            if (Event.current.type != EventType.Repaint) return;
             if (!(CE_MagazineFedMod.Settings?.showMultiColorGizmoBar ?? true)) return;
             var ca = __instance.compAmmo;
             if (ca == null || !MagazineUtility.IsManagedWeapon(ca)) return;
@@ -1491,6 +1559,8 @@ namespace CE_MagazineFed
     [HarmonyPatch]
     public static class Patch_Utility_HoldTracker_GetStorageByThingDef
     {
+        public static bool Prepare() => TargetMethod() != null;
+
         public static System.Reflection.MethodBase TargetMethod()
         {
             var type = AccessTools.TypeByName("CombatExtended.Utility_HoldTracker");
@@ -1528,10 +1598,15 @@ namespace CE_MagazineFed
     [HarmonyPatch]
     public static class Patch_Utility_HoldTracker_GetExcessThing
     {
+        public static bool Prepare() => TargetMethod() != null;
+
         public static System.Reflection.MethodBase TargetMethod()
         {
             var type = AccessTools.TypeByName("CombatExtended.Utility_HoldTracker");
-            return type != null ? AccessTools.Method(type, "GetExcessThing") : null;
+            return type != null
+                ? AccessTools.Method(type, "GetExcessThing", new[] { typeof(Pawn), typeof(Thing).MakeByRefType(), typeof(int).MakeByRefType() })
+                    ?? AccessTools.Method(type, "GetExcessThing")
+                : null;
         }
 
         public static void Postfix(ref Thing dropThing, ref int dropCount, ref bool __result)
@@ -1726,7 +1801,7 @@ namespace CE_MagazineFed
             {
                 return false;
             }
-            CE_Reflection.LastReloadJobTick(ca) = GenTicks.TicksGame;
+            CE_Reflection.SetLastReloadJobTick(ca, GenTicks.TicksGame);
             redirected.playerForced = newJob.playerForced;
             newJob = redirected;
             return true;
@@ -1749,23 +1824,38 @@ namespace CE_MagazineFed
             return AccessTools.Method(typeof(CompUnderBarrel), "SwitchToUB");
         }
 
-        public static void Prefix(CompUnderBarrel __instance, out bool __state)
+        public static void Prefix(CompUnderBarrel __instance, out (bool active, bool deferredUnload) __state)
         {
-            __state = false;
+            __state = (false, false);
             if (__instance == null || __instance.usingUnderBarrel || __instance.OneAmmoHolder) return;
             var cm = __instance.parent?.TryGetComp<CompWeaponMagazine>();
             if (cm == null) return;
-            cm.BeginBarrelSwitch(switchingToUnderBarrel: true, outgoingWillUnload: __instance.requiresReload);
-            __state = true;
+            if (__instance.requiresReload)
+            {
+                __state = (true, true);
+            }
+            else
+            {
+                cm.BeginBarrelSwitch(switchingToUnderBarrel: true, outgoingWillUnload: false);
+                __state = (true, false);
+            }
         }
 
-        public static void Postfix(CompUnderBarrel __instance, bool __state)
+        public static void Postfix(CompUnderBarrel __instance, (bool active, bool deferredUnload) __state)
         {
             if (__instance == null) return;
             CancelActiveCustomReload(__instance);
-            if (__state)
+            if (__state.active)
             {
-                __instance.parent?.TryGetComp<CompWeaponMagazine>()?.CompleteBarrelSwitch();
+                var cm = __instance.parent?.TryGetComp<CompWeaponMagazine>();
+                if (cm != null)
+                {
+                    if (__state.deferredUnload)
+                    {
+                        cm.BeginBarrelSwitch(switchingToUnderBarrel: true, outgoingWillUnload: true);
+                    }
+                    cm.CompleteBarrelSwitch();
+                }
             }
         }
 
@@ -1798,23 +1888,38 @@ namespace CE_MagazineFed
                 ?? AccessTools.Method(typeof(CompUnderBarrel), "SwitchToB");
         }
 
-        public static void Prefix(CompUnderBarrel __instance, out bool __state)
+        public static void Prefix(CompUnderBarrel __instance, out (bool active, bool deferredUnload) __state)
         {
-            __state = false;
+            __state = (false, false);
             if (__instance == null || !__instance.usingUnderBarrel || __instance.OneAmmoHolder) return;
             var cm = __instance.parent?.TryGetComp<CompWeaponMagazine>();
             if (cm == null) return;
-            cm.BeginBarrelSwitch(switchingToUnderBarrel: false, outgoingWillUnload: __instance.requiresReload);
-            __state = true;
+            if (__instance.requiresReload)
+            {
+                __state = (true, true);
+            }
+            else
+            {
+                cm.BeginBarrelSwitch(switchingToUnderBarrel: false, outgoingWillUnload: false);
+                __state = (true, false);
+            }
         }
 
-        public static void Postfix(CompUnderBarrel __instance, bool __state)
+        public static void Postfix(CompUnderBarrel __instance, (bool active, bool deferredUnload) __state)
         {
             if (__instance == null) return;
             Patch_CompUnderBarrel_SwitchToUB.CancelActiveCustomReload(__instance);
-            if (__state)
+            if (__state.active)
             {
-                __instance.parent?.TryGetComp<CompWeaponMagazine>()?.CompleteBarrelSwitch();
+                var cm = __instance.parent?.TryGetComp<CompWeaponMagazine>();
+                if (cm != null)
+                {
+                    if (__state.deferredUnload)
+                    {
+                        cm.BeginBarrelSwitch(switchingToUnderBarrel: false, outgoingWillUnload: true);
+                    }
+                    cm.CompleteBarrelSwitch();
+                }
             }
         }
     }

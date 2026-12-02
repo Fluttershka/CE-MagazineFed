@@ -2,7 +2,7 @@
 <Patch>
   <!-- 1. Add CompWeaponMagazine to all ThingDefs with CE CompAmmoUser -->
   <Operation Class="PatchOperationAdd">
-    <xpath>Defs/ThingDef[comps/li[@Class="CombatExtended.CompProperties_AmmoUser"]]/comps</xpath>
+    <xpath>Defs/ThingDef[comps/li[@Class="CombatExtended.CompProperties_AmmoUser"] and not(comps/li[@Class="CE_MagazineFed.CompProperties_WeaponMagazine"])]/comps</xpath>
     <value>
       <li Class="CE_MagazineFed.CompProperties_WeaponMagazine" />
     </value>
@@ -46,11 +46,14 @@
     </nomatch>
   </Operation>
 
-  <!-- 3. Add idle magazine packing JobGiver to MainColonistBehaviorCore -->
-  <Operation Class="PatchOperationAdd">
+  <!-- 3. Add idle magazine packing JobGiver to MainColonistBehaviorCore (guarded for ThinkTree mod compatibility) -->
+  <Operation Class="PatchOperationConditional">
     <xpath>Defs/ThinkTreeDef[defName="MainColonistBehaviorCore"]/thinkRoot/subNodes/li[@Class="ThinkNode_PrioritySorter"]/subNodes</xpath>
-    <value>
-      <li Class="CE_MagazineFed.JobGiver_PackMagazines" />
-    </value>
+    <match Class="PatchOperationAdd">
+      <xpath>Defs/ThinkTreeDef[defName="MainColonistBehaviorCore"]/thinkRoot/subNodes/li[@Class="ThinkNode_PrioritySorter"]/subNodes</xpath>
+      <value>
+        <li Class="CE_MagazineFed.JobGiver_PackMagazines" />
+      </value>
+    </match>
   </Operation>
 </Patch>

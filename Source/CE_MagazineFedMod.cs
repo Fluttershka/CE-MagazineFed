@@ -177,9 +177,16 @@ namespace CE_MagazineFed
         {
             Instance = this;
             Settings = GetSettings<CEMFSettings>();
-            var harmony = new Harmony("kuwa.ce.magazinefed");
-            harmony.PatchAll(Assembly.GetExecutingAssembly());
-            Log.Message("[CE_MagazineFed] Initialized and Harmony patches applied.");
+            try
+            {
+                var harmony = new Harmony("kuwa.ce.magazinefed");
+                harmony.PatchAll(Assembly.GetExecutingAssembly());
+                Log.Message("[CE_MagazineFed] Initialized and Harmony patches applied.");
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"[CE_MagazineFed] Error applying Harmony patches: {ex}");
+            }
         }
 
         public override string SettingsCategory()
@@ -187,9 +194,12 @@ namespace CE_MagazineFed
             return "CEMF_ModName".Translate();
         }
 
+        private LoadedLanguage cachedWeaponsLanguage;
+
         private void EnsureWeaponCache()
         {
-            if (cachedWeapons != null) return;
+            if (cachedWeapons != null && cachedWeaponsLanguage == LanguageDatabase.activeLanguage) return;
+            cachedWeaponsLanguage = LanguageDatabase.activeLanguage;
             cachedWeapons = new List<WeaponEntry>();
             var modCounts = new Dictionary<string, int>();
             string ubTag = "CEMF_UI_UnderBarrelTag".Translate().RawText;
@@ -306,9 +316,11 @@ namespace CE_MagazineFed
             if (Widgets.ButtonInvisible(rect)) onClick();
         }
 
+        private float generalScrollHeight = 1120f;
+
         private void DrawGeneralSettings(Rect inRect)
         {
-            Rect viewRect = new Rect(0f, 0f, inRect.width - 20f, 1080f);
+            Rect viewRect = new Rect(0f, 0f, inRect.width - 20f, Mathf.Max(inRect.height, generalScrollHeight));
             Widgets.BeginScrollView(inRect, ref generalScroll, viewRect);
 
             Listing_Standard listing = new Listing_Standard();
@@ -422,6 +434,7 @@ namespace CE_MagazineFed
                 }
             }
 
+            generalScrollHeight = Mathf.Max(1080f, listing.CurHeight + 24f);
             listing.End();
             Widgets.EndScrollView();
         }

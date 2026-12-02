@@ -114,7 +114,10 @@ namespace CE_MagazineFed
         {
             orig = default;
             if (def == null) return false;
-            if (OriginalAmmoPropsCache.TryGetValue(def, out orig)) return true;
+            if (OriginalAmmoPropsCache.TryGetValue(def, out orig))
+            {
+                return true;
+            }
 
             var props = def.GetCompProperties<CompProperties_AmmoUser>();
             if (props == null) return false;
@@ -341,7 +344,7 @@ namespace CE_MagazineFed
 
                 if (effectiveMode == WeaponFeedModeOverride.VanillaCE)
                 {
-                    // Keep original CE feed mode and base reload time before global multiplier
+                    // Keep original CE feed mode and base reload time untouched
                 }
                 else if (!usingPlayerOverride && hasXmlMode && ext.overrideReloadTime > 0f)
                 {
@@ -814,23 +817,6 @@ namespace CE_MagazineFed
             }
 
             var mgr = GameComponent_MagazineManager.Instance;
-            if (mgr != null)
-            {
-                bool preferRecycle = CE_MagazineFedMod.Settings?.preferRecycleMapMagazines ?? true;
-                foreach (var w in GetManagedWeapons(pawn))
-                {
-                    var ca = w.TryGetComp<CompAmmoUser>();
-                    if (IsMagazineFedWeapon(ca))
-                    {
-                        var cfg = mgr.GetOrCreateConfig(pawn, ca);
-                        if (cfg != null)
-                        {
-                            mgr.EnsureMagazinesForConfig(pawn, cfg, allowCreateNew: !preferRecycle, reservePackingHeadroom: true);
-                        }
-                    }
-                }
-            }
-
             if (!JobGiver_PackMagazines.HasActionablePackingWork(pawn))
             {
                 if (showMessages)
@@ -962,6 +948,11 @@ namespace CE_MagazineFed
         {
             if (compAmmo == null || !compAmmo.UseAmmo) return WeaponFeedModeOverride.VanillaCE;
             if (compAmmo.turret != null || compAmmo.parent is Building_AutoloaderCE) return WeaponFeedModeOverride.VanillaCE;
+            ThingDef parentDef = compAmmo.parent?.def;
+            if (parentDef != null && (parentDef.building != null || (parentDef.weaponTags != null && parentDef.weaponTags.Contains("TurretGun"))))
+            {
+                return WeaponFeedModeOverride.VanillaCE;
+            }
             if (compAmmo.Props == null || compAmmo.MagSize <= 1) return WeaponFeedModeOverride.VanillaCE;
             if (compAmmo.CurAmmoSet?.ammoTypes == null || compAmmo.CurAmmoSet.ammoTypes.Count == 0) return WeaponFeedModeOverride.VanillaCE;
 
@@ -1729,9 +1720,16 @@ namespace CE_MagazineFed
                 Thing ammo = ThingMaker.MakeThing(ammoDef);
                 ammo.stackCount = stack;
                 bool added = pawn.inventory?.innerContainer != null && pawn.inventory.innerContainer.TryAdd(ammo, true);
-                if (!added && pawn.MapHeld != null)
+                if (!added)
                 {
-                    GenPlace.TryPlaceThing(ammo, pawn.PositionHeld, pawn.MapHeld, ThingPlaceMode.Near);
+                    if (pawn.MapHeld != null)
+                    {
+                        GenPlace.TryPlaceThing(ammo, pawn.PositionHeld, pawn.MapHeld, ThingPlaceMode.Near);
+                    }
+                    else if (!ammo.Destroyed)
+                    {
+                        ammo.Destroy(DestroyMode.Vanish);
+                    }
                 }
                 remaining -= stack;
             }
@@ -1776,6 +1774,20 @@ namespace CE_MagazineFed
             AmmoSetDef set = compAmmo.CurAmmoSet;
             int cap = compAmmo.MagSize;
             if (set == null || cap <= 1 || pawn.inventory?.innerContainer == null) return;
+
+            // Do not pack loose ammo away if this NPC also carries a non-mag-fed weapon sharing the same AmmoSet
+            var invContainer = pawn.inventory.innerContainer;
+            for (int i = 0; i < invContainer.Count; i++)
+            {
+                if (invContainer[i] is ThingWithComps otherTwc && otherTwc != w)
+                {
+                    var otherCa = otherTwc.TryGetComp<CompAmmoUser>();
+                    if (otherCa != null && otherCa.UseAmmo && AreAmmoSetsEquivalent(otherCa.CurAmmoSet, set) && !IsMagazineFedWeapon(otherCa))
+                    {
+                        return;
+                    }
+                }
+            }
 
             // Gather all compatible loose ammo in inventory
             var looseRounds = new List<AmmoDef>();

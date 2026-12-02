@@ -36,6 +36,7 @@ namespace CE_MagazineFed
 
         // Scroll positions
         private Vector2 pawnListScroll;
+        private readonly Dictionary<int, (float realtime, bool needsPack)> sidebarPackStatusCache = new Dictionary<int, (float, bool)>();
         private Vector2 magListScroll;
         private Vector2 slotGridScroll;
         private Vector2 segmentScroll;
@@ -238,9 +239,10 @@ namespace CE_MagazineFed
 
         public override void DoWindowContents(Rect inRect)
         {
-            if (Event.current.type == EventType.MouseUp)
+            if (Event.current.rawType == EventType.MouseUp)
             {
                 isPaintingSlots = false;
+                sidebarPackStatusCache.Clear();
             }
 
             EnsureValidSelection();
@@ -380,11 +382,17 @@ namespace CE_MagazineFed
             Widgets.BeginScrollView(listOuter, ref pawnListScroll, viewRect);
             float curY = 0f;
             var mgr = GameComponent_MagazineManager.Instance;
+            float nowRealtime = Time.realtimeSinceStartup;
 
             for (int i = 0; i < pawns.Count; i++)
             {
                 Pawn p = pawns[i];
                 Rect row = new Rect(0f, curY, viewRect.width, rowH);
+                if (row.yMax < pawnListScroll.y - rowH || row.y > pawnListScroll.y + listOuter.height + rowH)
+                {
+                    curY += rowH + 3f;
+                    continue;
+                }
                 bool isSel = p == selectedPawn;
 
                 GUI.DrawTexture(row, isSel ? CEMF_Textures.CardSelectedBg : CEMF_Textures.CardBg);
@@ -395,7 +403,19 @@ namespace CE_MagazineFed
 
                 var pTargets = GetManagedBarrelTargets(p);
                 bool hasManaged = pTargets.Count > 0;
-                bool needsPack = hasManaged && mgr != null && mgr.PawnNeedsPacking(p, out _);
+                bool needsPack = false;
+                if (hasManaged && mgr != null)
+                {
+                    if (sidebarPackStatusCache.TryGetValue(p.thingIDNumber, out var cached) && Math.Abs(nowRealtime - cached.realtime) < 0.4f)
+                    {
+                        needsPack = cached.needsPack;
+                    }
+                    else
+                    {
+                        needsPack = mgr.PawnNeedsPacking(p, out _);
+                        sidebarPackStatusCache[p.thingIDNumber] = (nowRealtime, needsPack);
+                    }
+                }
 
                 // Status indicator bar on left edge
                 Color statusCol = !hasManaged
@@ -934,9 +954,10 @@ namespace CE_MagazineFed
             if (Widgets.ButtonText(new Rect(rect.x + pad + (toolBtnW + 6f) * 2f, y, toolBtnW, 28f), "CEMF_UI_SavePreset".Translate()))
             {
                 string defName = $"{target.ammoSet.LabelCap} ({plan.GetCompactSummary()})";
+                AmmoPlan snapshot = plan.Clone();
                 Find.WindowStack.Add(new Dialog_SavePreset(defName, name =>
                 {
-                    mgr.SavePreset(name, plan);
+                    mgr.SavePreset(name, snapshot);
                     Messages.Message("CEMF_UI_PresetSaved".Translate(name), MessageTypeDefOf.PositiveEvent, false);
                 }));
             }
@@ -948,7 +969,7 @@ namespace CE_MagazineFed
 
             // ---- Section D: Segment & Cyclic Pattern Builder ----
             float summaryH = 22f;
-            float segBoxH = rect.yMax - y - summaryH - 8f;
+            float segBoxH = Mathf.Max(92f, rect.yMax - y - summaryH - 8f);
             Rect segBox = new Rect(rect.x + pad, y, innerW, segBoxH);
             Widgets.DrawBoxSolid(segBox, new Color(0.09f, 0.11f, 0.15f, 0.95f));
 
@@ -969,7 +990,7 @@ namespace CE_MagazineFed
             }
 
             // Scrollable segment list
-            Rect segListOuter = new Rect(segBox.x + 6f, segBox.y + 28f, segBox.width - 12f, segBox.height - 64f);
+            Rect segListOuter = new Rect(segBox.x + 6f, segBox.y + 28f, segBox.width - 12f, Mathf.Max(28f, segBox.height - 64f));
             float segRowH = 26f;
             Rect segView = new Rect(0f, 0f, segListOuter.width - 16f, Mathf.Max(segListOuter.height, segments.Count * (segRowH + 3f)));
             Widgets.BeginScrollView(segListOuter, ref segmentScroll, segView);
@@ -990,7 +1011,7 @@ namespace CE_MagazineFed
                 if (Widgets.ButtonText(ammoBtn, (seg.ammoDef != null ? seg.ammoDef.LabelCap.RawText : "-") + " ▼"))
                 {
                     int captured = i;
-                    var opts = ammoLinks.Select(al => new FloatMenuOption(al.ammo.LabelCap, () => segments[captured].ammoDef = al.ammo)).ToList();
+                    var opts = ammoLinks.Where(al => al?.ammo != null).Select(al => new FloatMenuOption(al.ammo.LabelCap, () => segments[captured].ammoDef = al.ammo)).ToList();
                     Find.WindowStack.Add(new FloatMenu(opts));
                 }
 

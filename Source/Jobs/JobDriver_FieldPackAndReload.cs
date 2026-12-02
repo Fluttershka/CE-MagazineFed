@@ -47,10 +47,12 @@ namespace CE_MagazineFed
         private bool IsInvalidState()
         {
             if (Weapon == null || CompAmmo == null || CompMag == null) return true;
+            if (!MagazineUtility.IsMagazineFedWeapon(CompAmmo)) return true;
             if (reloadingEquipped && pawn.equipment?.Primary != Weapon) return true;
             if (reloadingInventory && (pawn.inventory == null || !pawn.inventory.innerContainer.Contains(Weapon))) return true;
             if (!reloadingEquipped && !reloadingInventory) return true;
             if (initPrimary != pawn.equipment?.Primary) return true;
+            if (workingMag != null && (workingMag.Destroyed || pawn.inventory == null || !pawn.inventory.innerContainer.Contains(workingMag))) return true;
             return false;
         }
 
@@ -122,15 +124,17 @@ namespace CE_MagazineFed
             }
             this.FailOn(IsInvalidState);
 
-            // If interrupted mid-pack while weapon is still held without a magazine seated, re-seat workingMag cleanly
+            // Only re-seat an empty magazine if interrupted without packing rounds; never bypass insertWaitToil with loaded rounds
             AddFinishAction(cond =>
             {
+                if (cond == JobCondition.Succeeded || pawn == null || pawn.Dead || pawn.Destroyed) return;
                 var cm = CompMag;
                 bool stillHoldingWeapon = Weapon != null && !Weapon.Destroyed
-                    && (pawn?.equipment?.Primary == Weapon
-                        || (pawn?.inventory?.innerContainer != null && pawn.inventory.innerContainer.Contains(Weapon)));
+                    && (pawn.equipment?.Primary == Weapon
+                        || (pawn.inventory?.innerContainer != null && pawn.inventory.innerContainer.Contains(Weapon)));
                 if (stillHoldingWeapon && cm != null && !cm.hasInsertedMagazine && workingMag != null && !workingMag.Destroyed
-                    && pawn?.inventory?.innerContainer != null && pawn.inventory.innerContainer.Contains(workingMag))
+                    && workingMag.IsEmpty
+                    && pawn.inventory?.innerContainer != null && pawn.inventory.innerContainer.Contains(workingMag))
                 {
                     cm.InsertMagazine(workingMag, pawn);
                 }
@@ -155,13 +159,25 @@ namespace CE_MagazineFed
                 {
                     workingMag = cm.EjectInsertedMagazine(pawn);
                 }
-                if (workingMag == null && (CE_MagazineFedMod.Settings?.autoProvisionEmptyMags ?? true))
+                if (workingMag != null && (pawn.inventory == null || !pawn.inventory.innerContainer.Contains(workingMag)))
                 {
-                    workingMag = Thing_CEMagazine.Create(ca.CurAmmoSet, ca.MagSize, 0, Weapon?.def);
-                    pawn.inventory.innerContainer.TryAdd(workingMag, true);
+                    workingMag = null;
                 }
-                if (workingMag == null)
+                if (workingMag == null && (CE_MagazineFedMod.Settings?.autoProvisionEmptyMags ?? true) && pawn.inventory != null)
                 {
+                    var created = Thing_CEMagazine.Create(ca.CurAmmoSet, ca.MagSize, 0, Weapon?.def);
+                    if (pawn.inventory.innerContainer.TryAdd(created, true))
+                    {
+                        workingMag = created;
+                    }
+                    else if (!created.Destroyed)
+                    {
+                        created.Destroy(DestroyMode.Vanish);
+                    }
+                }
+                if (workingMag == null || pawn.inventory == null || !pawn.inventory.innerContainer.Contains(workingMag))
+                {
+                    workingMag = null;
                     EndJobWith(JobCondition.Incompletable);
                     return;
                 }
@@ -198,8 +214,20 @@ namespace CE_MagazineFed
                 ticksLeftThisToil = packOneRoundToil.defaultDuration;
             };
             packOneRoundToil.defaultCompleteMode = ToilCompleteMode.Delay;
-            packOneRoundToil.AddFinishAction(() =>
+            yield return packOneRoundToil.WithProgressBar(TargetIndex.A, () =>
             {
+                if (workingMag == null || workingMag.capacity <= 0) return 0f;
+                return (float)workingMag.LoadedCount / workingMag.capacity;
+            });
+
+            // Commit packed rounds only after the delay toil completes cleanly (never on cancel/interrupt)
+            Toil packCommitToil = new Toil();
+            packCommitToil.initAction = () =>
+            {
+                if (workingMag == null || workingMag.Destroyed || pawn.inventory == null || !pawn.inventory.innerContainer.Contains(workingMag))
+                {
+                    return;
+                }
                 int batch = Math.Max(1, pendingBatchCount);
                 for (int b = 0; b < batch; b++)
                 {
@@ -218,12 +246,9 @@ namespace CE_MagazineFed
                         break;
                     }
                 }
-            });
-            yield return packOneRoundToil.WithProgressBar(TargetIndex.A, () =>
-            {
-                if (workingMag == null || workingMag.capacity <= 0) return 0f;
-                return (float)workingMag.LoadedCount / workingMag.capacity;
-            });
+            };
+            packCommitToil.defaultCompleteMode = ToilCompleteMode.Instant;
+            yield return packCommitToil;
 
             // Loop until magazine is full or no more compatible loose ammo remains
             yield return Toils_Jump.JumpIf(packOneRoundToil, () =>

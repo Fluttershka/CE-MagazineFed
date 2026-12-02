@@ -94,7 +94,7 @@ namespace CE_MagazineFed
 
         public void FillAll(AmmoDef def)
         {
-            if (def == null) return;
+            if (def == null || !IsValidAmmoForSet(def)) return;
             Normalize();
             for (int i = 0; i < capacity; i++)
             {
@@ -269,7 +269,7 @@ namespace CE_MagazineFed
         public AmmoPlanPreset(string name, AmmoPlan plan)
         {
             this.name = name;
-            this.plan = plan.Clone();
+            this.plan = plan?.Clone();
         }
 
         public void ExposeData()
@@ -344,6 +344,16 @@ namespace CE_MagazineFed
 
         public AmmoPlan GetPlan(int index)
         {
+            int expectedCount = isSingleLoad ? 1 : Math.Max(1, Math.Min(20, targetTotalMags));
+            if (magPlans != null && magPlans.Count == expectedCount)
+            {
+                int safeIdx = (index < 0 || index >= magPlans.Count) ? 0 : index;
+                var existing = magPlans[safeIdx];
+                if (existing != null && existing.capacity == capacity && existing.slots != null && existing.slots.Count == capacity)
+                {
+                    return existing;
+                }
+            }
             EnsurePlansMatchCount();
             if (index < 0 || index >= magPlans.Count) index = 0;
             return magPlans[index];

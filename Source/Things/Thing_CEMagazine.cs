@@ -44,6 +44,7 @@ namespace CE_MagazineFed
         private ThingDef cachedGraphicWeaponDef;
         private bool cachedGraphicIsEmpty;
         private int cachedVisualVersion = -1;
+        private int cachedDynamicVisualTick = -1000;
         private string cachedGraphicTexPath;
         private Vector2 cachedGraphicDrawSize;
         private Color cachedGraphicColor;
@@ -75,13 +76,16 @@ namespace CE_MagazineFed
             {
                 bool isEmpty = IsEmpty;
                 int regVersion = MagazineTextureAPI.VisualRegistryVersion;
+                bool dynamicExpired = MagazineTextureAPI.HasDynamicResolvers
+                    && Find.TickManager != null
+                    && Math.Abs(Find.TickManager.TicksGame - cachedDynamicVisualTick) >= 60;
                 if (cachedCustomGraphic == null
                     || cachedVisualVersion != regVersion
                     || cachedGraphicCapacity != capacity
                     || cachedGraphicAmmoSet != ammoSet
                     || cachedGraphicWeaponDef != sourceWeaponDef
                     || cachedGraphicIsEmpty != isEmpty
-                    || MagazineTextureAPI.HasDynamicResolvers)
+                    || dynamicExpired)
                 {
                     MagazineTextureAPI.GetResolvedGraphicData(
                         sourceWeaponDef,
@@ -93,6 +97,7 @@ namespace CE_MagazineFed
                         out Color color);
 
                     cachedVisualVersion = regVersion;
+                    cachedDynamicVisualTick = Find.TickManager != null ? Find.TickManager.TicksGame : 0;
                     cachedGraphicCapacity = capacity;
                     cachedGraphicAmmoSet = ammoSet;
                     cachedGraphicWeaponDef = sourceWeaponDef;
@@ -312,6 +317,7 @@ namespace CE_MagazineFed
         public void UnloadAllRounds(Pawn toPawn = null)
         {
             if (rounds == null || rounds.Count == 0) return;
+            if (toPawn == null && MapHeld == null) return;
             var counts = GetAmmoCounts();
             rounds.Clear();
 
@@ -333,6 +339,11 @@ namespace CE_MagazineFed
                         rem -= stack;
                     }
                 }
+            }
+
+            if (Spawned && Map != null)
+            {
+                Map.mapDrawer?.MapMeshDirty(Position, MapMeshFlagDefOf.Things);
             }
         }
 
@@ -414,9 +425,16 @@ namespace CE_MagazineFed
             Scribe_Values.Look(ref emptyOnGroundTick, "emptyOnGroundTick", -1);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
+                if (ammoSet != null)
+                {
+                    ammoSet = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
+                }
                 if (rounds == null) rounds = new List<AmmoDef>();
                 rounds.RemoveAll(r => r == null);
-                if (capacity < 1) capacity = Math.Max(1, rounds.Count);
+                if (capacity < 1 || rounds.Count > capacity)
+                {
+                    capacity = Math.Max(1, rounds.Count);
+                }
             }
         }
     }

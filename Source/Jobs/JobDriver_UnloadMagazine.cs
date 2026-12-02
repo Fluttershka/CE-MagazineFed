@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using RimWorld;
 using UnityEngine;
 using Verse;
 using Verse.AI;
@@ -12,6 +13,15 @@ namespace CE_MagazineFed
     {
         private Thing_CEMagazine Magazine => TargetThingA as Thing_CEMagazine;
 
+        public override string GetReport()
+        {
+            if (Magazine != null)
+            {
+                return "CEMF_Mote_UnloadingMag".Translate(Magazine.LabelShort);
+            }
+            return base.GetReport();
+        }
+
         public override bool TryMakePreToilReservations(bool errorOnFailed)
         {
             return pawn.Reserve(TargetA, job, 1, -1, null, errorOnFailed);
@@ -20,7 +30,7 @@ namespace CE_MagazineFed
         protected override IEnumerable<Toil> MakeNewToils()
         {
             this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
-            this.FailOn(() => Magazine == null || Magazine.IsEmpty);
+            this.FailOn(() => Magazine == null || Magazine.IsEmpty || Magazine.IsBurning() || (!job.playerForced && !Magazine.designatedForUnload));
 
             yield return Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.ClosestTouch);
 
@@ -32,6 +42,7 @@ namespace CE_MagazineFed
                 ticksLeftThisToil = wait.defaultDuration;
             };
             wait.defaultCompleteMode = ToilCompleteMode.Delay;
+            wait.FailOnCannotTouch(TargetIndex.A, PathEndMode.ClosestTouch);
             yield return wait.WithProgressBarToilDelay(TargetIndex.A);
 
             Toil finish = new Toil();

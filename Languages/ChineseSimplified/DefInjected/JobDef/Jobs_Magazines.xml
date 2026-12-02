@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+  <CEMF_ReloadMagazine.reportString>正在为 TargetB 更换弹匣。</CEMF_ReloadMagazine.reportString>
+  <CEMF_FieldPackAndReload.reportString>正在为 TargetB 现场压弹并装填。</CEMF_FieldPackAndReload.reportString>
+  <CEMF_PackMagazines.reportString>正在整理并压装弹匣。</CEMF_PackMagazines.reportString>
+  <CEMF_UnloadMagazine.reportString>正在拆解 TargetA。</CEMF_UnloadMagazine.reportString>
+  <CEMF_PortLoad.reportString>正在为 TargetB 侧装单发弹药。</CEMF_PortLoad.reportString>
+</LanguageData>

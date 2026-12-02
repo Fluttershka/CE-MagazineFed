@@ -86,10 +86,15 @@ namespace CE_MagazineFed
             }
 
             // In standalone AlwaysEnabled mode without CE - Move while reloading installed,
-            // also allow moving during CE_JobDefOf.ReloadWeapon (e.g. single-load shotguns).
+            // also allow moving during CE_JobDefOf.ReloadWeapon (e.g. single-load shotguns), excluding turrets & autoloaders.
             // When CE - Move while reloading IS installed, leave CE_JobDefOf.ReloadWeapon untouched to avoid double speed penalty.
             if (curDef == CE_JobDefOf.ReloadWeapon && !IsCEMoveReloadModActive)
             {
+                Thing targetB = pawn.CurJob?.targetB.Thing;
+                if (targetB is Building_TurretGunCE || targetB is Building_AutoloaderCE)
+                {
+                    return false;
+                }
                 return true;
             }
 
@@ -100,6 +105,14 @@ namespace CE_MagazineFed
         /// Computes the movement speed multiplier (0..1) while reloading or packing.
         /// Default formula matches CE - Move while reloading: 1 - Clamp(weaponMass / (MassUtility.Capacity(pawn) / 2), 0, 1).
         /// </summary>
+        private static readonly Dictionary<int, (int tick, int weaponId, float factor)> MoveSpeedCache
+            = new Dictionary<int, (int, int, float)>();
+
+        public static void ClearCaches()
+        {
+            MoveSpeedCache.Clear();
+        }
+
         public static float GetMoveSpeedFactor(Pawn pawn)
         {
             var settings = CE_MagazineFedMod.Settings;
@@ -114,10 +127,24 @@ namespace CE_MagazineFed
                 return 0.85f;
             }
 
+            int now = GenTicks.TicksGame;
+            if (pawn != null && MoveSpeedCache.TryGetValue(pawn.thingIDNumber, out var entry)
+                && entry.weaponId == weapon.thingIDNumber && (now - entry.tick) < 30 && now >= entry.tick)
+            {
+                return entry.factor;
+            }
+
             float weaponMass = weapon.GetStatValue(StatDefOf.Mass);
             float carryWeight = Math.Max(0.0001f, MassUtility.Capacity(pawn));
             float penalty = Mathf.Clamp(weaponMass / (carryWeight / 2f) * 100f, 0f, 100f);
-            return Mathf.Clamp01((100f - penalty) / 100f);
+            float factor = Mathf.Clamp01((100f - penalty) / 100f);
+
+            if (pawn != null)
+            {
+                if (MoveSpeedCache.Count > 256) MoveSpeedCache.Clear();
+                MoveSpeedCache[pawn.thingIDNumber] = (now, weapon.thingIDNumber, factor);
+            }
+            return factor;
         }
 
         private static Thing ResolveReferenceWeapon(Pawn pawn)
@@ -181,12 +208,28 @@ namespace CE_MagazineFed
             if (MoveWhileReloadUtility.IsCEMoveReloadModActive) return;
             if (__instance?.pawn == null || !MoveWhileReloadUtility.CanMoveWhileReloading(__instance.pawn)) return;
 
+            Thing targetB = __instance.job?.targetB.Thing;
+            if (targetB is Building_TurretGunCE || targetB is Building_AutoloaderCE) return;
+
             var list = new List<Toil>(__result);
             for (int i = 0; i < list.Count; i++)
             {
                 if (list[i].defaultCompleteMode == ToilCompleteMode.Delay)
                 {
-                    list[i].initAction = null;
+                    Action origInit = list[i].initAction;
+                    Pawn actor = __instance.pawn;
+                    list[i].initAction = () =>
+                    {
+                        IntVec3 prevDest = (actor?.pather != null && actor.pather.Moving && actor.pather.Destination.Cell.IsValid)
+                            ? actor.pather.Destination.Cell
+                            : IntVec3.Invalid;
+                        origInit?.Invoke();
+                        if (prevDest.IsValid && actor != null && actor.Spawned && !actor.Dead && !actor.Downed
+                            && actor.Position != prevDest && actor.pather != null && !actor.pather.Moving)
+                        {
+                            actor.pather.StartPath(prevDest, PathEndMode.OnCell);
+                        }
+                    };
                     break;
                 }
             }
@@ -201,9 +244,10 @@ namespace CE_MagazineFed
     [HarmonyPatch(typeof(CompAmmoUser), nameof(CompAmmoUser.TryStartReload))]
     public static class Patch_CompAmmoUser_TryStartReload_PreserveMove
     {
-        public static void Prefix(CompAmmoUser __instance, out IntVec3 __state)
+        [HarmonyPriority(Priority.First)]
+        public static void Prefix(CompAmmoUser __instance, out IntVec3? __state)
         {
-            __state = IntVec3.Invalid;
+            __state = null;
             Pawn wielder = __instance?.Wielder;
             if (wielder == null || !MoveWhileReloadUtility.CanMoveWhileReloading(wielder)) return;
 
@@ -214,18 +258,19 @@ namespace CE_MagazineFed
             }
         }
 
-        public static void Postfix(CompAmmoUser __instance, IntVec3 __state)
+        public static void Postfix(CompAmmoUser __instance, IntVec3? __state)
         {
-            if (!__state.IsValid) return;
+            if (!__state.HasValue || !__state.Value.IsValid) return;
+            IntVec3 dest = __state.Value;
             Pawn wielder = __instance?.Wielder;
             if (wielder == null || wielder.Dead || wielder.Downed || !wielder.Spawned) return;
-            if (wielder.Position == __state || wielder.pather == null || wielder.pather.Moving) return;
+            if (wielder.Position == dest || wielder.pather == null || wielder.pather.Moving) return;
 
             bool isMovableReload = MoveWhileReloadUtility.IsManagedMovableJobActive(wielder)
                 || (wielder.CurJobDef == CE_JobDefOf.ReloadWeapon && MoveWhileReloadUtility.CanMoveWhileReloading(wielder));
             if (isMovableReload)
             {
-                wielder.pather.StartPath(__state, PathEndMode.OnCell);
+                wielder.pather.StartPath(dest, PathEndMode.OnCell);
             }
         }
     }
@@ -291,6 +336,10 @@ namespace CE_MagazineFed
                 }
                 else
                 {
+                    if (pawn.Map.exitMapGrid.IsExitCell(clickCell) && !pawn.IsColonyMech)
+                    {
+                        return true;
+                    }
                     pawn.jobs?.ClearQueuedJobs();
                     pawn.pather?.StartPath(gotoLoc, PathEndMode.OnCell);
                 }
@@ -317,16 +366,14 @@ namespace CE_MagazineFed
             var queue = ___pawn.jobs?.jobQueue;
             if (queue == null || queue.Count == 0) return true;
 
-            for (int i = 0; i < queue.Count; i++)
+            // Only consume the immediate front queued Goto so non-Goto queued orders are never skipped out of order
+            Job queued = queue[0].job;
+            if (queued != null && queued.def == JobDefOf.Goto && !queued.exitMapOnArrival && queued.targetA.Cell.IsValid)
             {
-                Job queued = queue[i].job;
-                if (queued != null && queued.def == JobDefOf.Goto && queued.targetA.Cell.IsValid)
-                {
-                    IntVec3 dest = queued.targetA.Cell;
-                    ___pawn.jobs.EndCurrentOrQueuedJob(queued, JobCondition.Succeeded);
-                    ___pawn.pather.StartPath(dest, PathEndMode.OnCell);
-                    return false;
-                }
+                IntVec3 dest = queued.targetA.Cell;
+                ___pawn.jobs.EndCurrentOrQueuedJob(queued, JobCondition.Succeeded);
+                ___pawn.pather.StartPath(dest, PathEndMode.OnCell);
+                return false;
             }
             return true;
         }
@@ -340,9 +387,9 @@ namespace CE_MagazineFed
     [HarmonyPatch(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.EndCurrentJob))]
     public static class Patch_Pawn_JobTracker_EndCurrentJob_MoveWhileReloading
     {
-        public static void Prefix(JobCondition condition, bool startNewJob, Pawn ___pawn, out IntVec3 __state)
+        public static void Prefix(JobCondition condition, bool startNewJob, Pawn ___pawn, out IntVec3? __state)
         {
-            __state = IntVec3.Invalid;
+            __state = null;
             if (!startNewJob || condition != JobCondition.Succeeded || ___pawn == null) return;
             if (!MoveWhileReloadUtility.IsManagedMovableJobActive(___pawn)) return;
 
@@ -353,10 +400,11 @@ namespace CE_MagazineFed
             }
         }
 
-        public static void Postfix(Pawn_JobTracker __instance, bool startNewJob, Pawn ___pawn, IntVec3 __state)
+        public static void Postfix(Pawn_JobTracker __instance, bool startNewJob, Pawn ___pawn, IntVec3? __state)
         {
-            if (!__state.IsValid || !startNewJob || ___pawn == null) return;
-            if (___pawn.Dead || ___pawn.Downed || !___pawn.Spawned || ___pawn.Position == __state) return;
+            if (!__state.HasValue || !__state.Value.IsValid || !startNewJob || ___pawn == null) return;
+            IntVec3 dest = __state.Value;
+            if (___pawn.Dead || ___pawn.Downed || !___pawn.Spawned || ___pawn.Position == dest) return;
 
             JobDef curDef = __instance.curJob?.def;
             if (curDef == null
@@ -364,7 +412,7 @@ namespace CE_MagazineFed
                 || curDef == JobDefOf.Wait
                 || curDef == JobDefOf.Wait_Combat)
             {
-                Job gotoJob = JobMaker.MakeJob(JobDefOf.Goto, __state);
+                Job gotoJob = JobMaker.MakeJob(JobDefOf.Goto, dest);
                 gotoJob.playerForced = ___pawn.Drafted;
                 __instance.StartJob(gotoJob, JobCondition.InterruptForced, null, resumeCurJobAfterwards: false, cancelBusyStances: false);
             }
@@ -406,7 +454,10 @@ namespace CE_MagazineFed
             Pawn pawn = __instance?.CasterPawn;
             if (pawn == null || !MoveWhileReloadUtility.CanMoveWhileReloading(pawn)) return true;
 
-            var comp = pawn.equipment?.Primary?.GetComp<CompAmmoUser>();
+            ThingWithComps primary = pawn.equipment?.Primary;
+            if (primary == null || __instance.EquipmentSource != primary) return true;
+
+            var comp = primary.GetComp<CompAmmoUser>();
             if (comp == null) return true;
 
             if (pawn.pather != null && pawn.pather.Moving && !comp.CanBeFiredNow)
@@ -476,6 +527,10 @@ namespace CE_MagazineFed
                     }
                     else
                     {
+                        if (pawn.Map.exitMapGrid.IsExitCell(dest) && !pawn.IsColonyMech)
+                        {
+                            return true;
+                        }
                         pawn.jobs.ClearQueuedJobs();
                         pawn.pather?.StartPath(dest, PathEndMode.OnCell);
                     }

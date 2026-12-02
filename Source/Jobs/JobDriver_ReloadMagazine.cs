@@ -53,6 +53,7 @@ namespace CE_MagazineFed
         private bool IsInvalidState()
         {
             if (Weapon == null || CompAmmo == null || CompMag == null) return true;
+            if (!MagazineUtility.IsMagazineFedWeapon(CompAmmo)) return true;
             if (reloadingEquipped && pawn.equipment?.Primary != Weapon) return true;
             if (reloadingInventory && (pawn.inventory == null || !pawn.inventory.innerContainer.Contains(Weapon))) return true;
             if (!reloadingEquipped && !reloadingInventory) return true;
@@ -61,9 +62,11 @@ namespace CE_MagazineFed
             {
                 return !CompMag.hasInsertedMagazine && CompAmmo.CurMagCount <= 0;
             }
-            if (TargetMag != null && (TargetMag.Destroyed || TargetMag.IsEmpty || !pawn.inventory.innerContainer.Contains(TargetMag)))
+            if (TargetMag != null && !TargetMag.Destroyed && !TargetMag.IsEmpty
+                && pawn.inventory?.innerContainer != null && pawn.inventory.innerContainer.Contains(TargetMag)
+                && TargetMag.Matches(CompAmmo.CurAmmoSet, CompAmmo.MagSize))
             {
-                return !MagazineUtility.HasLoadedMagazineInInventory(pawn, CompAmmo.CurAmmoSet, CompAmmo.MagSize);
+                return false;
             }
             return !MagazineUtility.HasLoadedMagazineInInventory(pawn, CompAmmo.CurAmmoSet, CompAmmo.MagSize);
         }
@@ -94,12 +97,6 @@ namespace CE_MagazineFed
             }
             this.FailOn(IsInvalidState);
 
-            if (CompAmmo != null && CompAmmo.ShouldThrowMote && pawn.Map != null)
-            {
-                string moteKey = IsEjectOnly ? "CEMF_Mote_EjectingMag" : "CEMF_Mote_SwappingMag";
-                MoteMaker.ThrowText(pawn.Position.ToVector3Shifted(), pawn.Map, moteKey.Translate());
-            }
-
             // Wait toil matching CE weapon reload time (or 0.35x for magazine ejection)
             Toil waitToil = new Toil { actor = pawn };
             waitToil.initAction = () =>
@@ -108,15 +105,25 @@ namespace CE_MagazineFed
                 {
                     waitToil.actor.pather?.StopDead();
                 }
+                if (Weapon == null || CompAmmo == null)
+                {
+                    EndJobWith(JobCondition.Incompletable);
+                    return;
+                }
+                if (CompAmmo.ShouldThrowMote && pawn.Map != null)
+                {
+                    string moteKey = IsEjectOnly ? "CEMF_Mote_EjectingMag" : "CEMF_Mote_SwappingMag";
+                    MoteMaker.ThrowText(pawn.Position.ToVector3Shifted(), pawn.Map, moteKey.Translate());
+                }
+                float reloadTime = MagazineUtility.ResolveWeaponBaseReloadTime(Weapon, CompAmmo, IsEjectOnly ? CompAmmo?.CurrentAmmo : TargetMag?.NextRound, 1.5f);
+                float reloadFactor = Weapon.GetStatValue(CE_StatDefOf.CE_RangedWeapon_ReloadFactor);
+                float pawnReloadSpeed = Mathf.Max(0.1f, pawn.GetStatValue(CE_StatDefOf.ReloadSpeed));
+                float mult = IsEjectOnly ? 0.35f : 1.0f;
+                int minTicks = 6;
+                waitToil.defaultDuration = Mathf.Max(minTicks, Mathf.CeilToInt(GenTicks.SecondsToTicks(reloadTime * mult) * reloadFactor / pawnReloadSpeed));
+                ticksLeftThisToil = waitToil.defaultDuration;
             };
             waitToil.defaultCompleteMode = ToilCompleteMode.Delay;
-
-            float reloadTime = MagazineUtility.ResolveWeaponBaseReloadTime(Weapon, CompAmmo, IsEjectOnly ? CompAmmo?.CurrentAmmo : TargetMag?.NextRound, 1.5f);
-            float reloadFactor = Weapon.GetStatValue(CE_StatDefOf.CE_RangedWeapon_ReloadFactor);
-            float pawnReloadSpeed = Mathf.Max(0.1f, pawn.GetStatValue(CE_StatDefOf.ReloadSpeed));
-            float mult = IsEjectOnly ? 0.35f : 1.0f;
-            int minTicks = 6;
-            waitToil.defaultDuration = Mathf.Max(minTicks, Mathf.CeilToInt(GenTicks.SecondsToTicks(reloadTime * mult) * reloadFactor / pawnReloadSpeed));
 
             yield return waitToil.WithProgressBarToilDelay(TargetIndex.A);
 
@@ -141,7 +148,9 @@ namespace CE_MagazineFed
                 }
 
                 Thing_CEMagazine magToInsert = null;
-                if (TargetMag != null && !TargetMag.Destroyed && !TargetMag.IsEmpty && pawn.inventory.innerContainer.Contains(TargetMag))
+                if (TargetMag != null && !TargetMag.Destroyed && !TargetMag.IsEmpty
+                    && pawn.inventory?.innerContainer != null && pawn.inventory.innerContainer.Contains(TargetMag)
+                    && TargetMag.Matches(ca.CurAmmoSet, ca.MagSize))
                 {
                     magToInsert = TargetMag;
                 }
@@ -152,17 +161,18 @@ namespace CE_MagazineFed
 
                 if (magToInsert == null) return;
 
-                if (isManualChoice)
+                if (cm.InsertMagazine(magToInsert, pawn))
                 {
-                    cm.SetManualMagPreference(pawn, magToInsert);
+                    if (isManualChoice)
+                    {
+                        cm.SetManualMagPreference(pawn, magToInsert);
+                    }
+                    if (Weapon.def.soundInteract != null && pawn.Map != null)
+                    {
+                        Weapon.def.soundInteract.PlayOneShot(new TargetInfo(pawn.Position, pawn.Map));
+                    }
                 }
-                cm.InsertMagazine(magToInsert, pawn);
                 cm.pendingSelectedMag = null;
-
-                if (Weapon.def.soundInteract != null && pawn.Map != null)
-                {
-                    Weapon.def.soundInteract.PlayOneShot(new TargetInfo(pawn.Position, pawn.Map));
-                }
             };
             swapToil.defaultCompleteMode = ToilCompleteMode.Instant;
             yield return swapToil;

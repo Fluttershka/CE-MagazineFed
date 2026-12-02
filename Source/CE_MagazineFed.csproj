@@ -16,6 +16,8 @@
     <RimWorldDir Condition="'$(RimWorldDir)' == ''">D:\SteamLibrary\steamapps\common\RimWorld</RimWorldDir>
     <Harmony17Dll Condition="'$(Harmony17Dll)' == ''">D:\SteamLibrary\steamapps\workshop\content\294100\2009463077\1.7\Assemblies\0Harmony.dll</Harmony17Dll>
     <CombatExtendedDll Condition="'$(CombatExtendedDll)' == ''">D:\SteamLibrary\steamapps\workshop\content\294100\2890901044\Assemblies\CombatExtended.dll</CombatExtendedDll>
+    <CombatExtended16Dll Condition="'$(CombatExtended16Dll)' == ''">$(CombatExtendedDll)</CombatExtended16Dll>
+    <CombatExtended17Dll Condition="'$(CombatExtended17Dll)' == ''">$(CombatExtendedDll)</CombatExtended17Dll>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
@@ -32,7 +34,7 @@
       <ExcludeAssets>runtime</ExcludeAssets>
     </PackageReference>
     <Reference Include="CombatExtended">
-      <HintPath>$(CombatExtendedDll)</HintPath>
+      <HintPath>$(CombatExtended16Dll)</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>
@@ -51,7 +53,7 @@
       <Private>false</Private>
     </Reference>
     <Reference Include="CombatExtended">
-      <HintPath>$(CombatExtendedDll)</HintPath>
+      <HintPath>$(CombatExtended17Dll)</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

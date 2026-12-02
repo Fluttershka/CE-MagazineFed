@@ -27,6 +27,7 @@ namespace CE_MagazineFed
         public GameComponent_MagazineManager(Game game)
         {
             JobGiver_PackMagazines.ClearCooldownCache();
+            MoveWhileReloadUtility.ClearCaches();
         }
 
         public override void GameComponentTick()
@@ -150,6 +151,8 @@ namespace CE_MagazineFed
             if (pawn == null || compAmmo == null || compAmmo.CurAmmoSet == null) return null;
             bool isSingle = MagazineUtility.IsSingleLoadMultiCapacityWeapon(compAmmo);
             var data = GetOrCreatePawnData(pawn);
+            var existing = data.GetConfig(compAmmo.CurAmmoSet, compAmmo.MagSize, isSingle);
+            if (existing != null) return existing;
             int? initialOverride = isSingle ? null : (int?)MagazineUtility.ComputeInitialMagCountForPawn(pawn, compAmmo);
             return data.GetOrCreateConfig(compAmmo.CurAmmoSet, compAmmo.MagSize, isSingle, compAmmo.CurrentAmmo ?? compAmmo.SelectedAmmo, initialOverride);
         }
@@ -177,9 +180,10 @@ namespace CE_MagazineFed
         public void SavePreset(string name, AmmoPlan plan)
         {
             if (string.IsNullOrWhiteSpace(name) || plan == null) return;
+            string trimmed = name.Trim();
             if (presets == null) presets = new List<AmmoPlanPreset>();
-            presets.RemoveAll(p => p != null && p.name == name && MagazineUtility.AreAmmoSetsEquivalent(p.plan?.ammoSet, plan.ammoSet));
-            presets.Add(new AmmoPlanPreset(name.Trim(), plan));
+            presets.RemoveAll(p => p != null && p.name == trimmed && MagazineUtility.AreAmmoSetsEquivalent(p.plan?.ammoSet, plan.ammoSet));
+            presets.Add(new AmmoPlanPreset(trimmed, plan));
         }
 
         public void DeletePreset(AmmoPlanPreset preset)
@@ -428,20 +432,33 @@ namespace CE_MagazineFed
                 {
                     if (firstForConfig)
                     {
-                        // Count inserted magazines across all matching weapons sharing this config
+                        // Count inserted magazines across all matching weapons (and inactive underbarrels) sharing this config
                         int inGun = 0;
                         var usedSlots = new HashSet<int>();
                         for (int k = 0; k < weapons.Count; k++)
                         {
                             var kCa = weapons[k].TryGetComp<CompAmmoUser>();
-                            if (!MagazineUtility.IsMagazineFedWeapon(kCa) || !MagazineUtility.AreAmmoSetsEquivalent(kCa.CurAmmoSet, config.ammoSet) || kCa.MagSize != config.capacity) continue;
                             var kCm = weapons[k].TryGetComp<CompWeaponMagazine>();
-                            if (kCm != null && kCm.hasInsertedMagazine)
+                            if (kCm == null) continue;
+                            if (kCa != null && MagazineUtility.IsMagazineFedWeapon(kCa)
+                                && MagazineUtility.AreAmmoSetsEquivalent(kCa.CurAmmoSet, config.ammoSet)
+                                && kCa.MagSize == config.capacity
+                                && kCm.hasInsertedMagazine)
                             {
                                 inGun++;
                                 if (kCm.insertedMagPlanIndex >= 0 && kCm.insertedMagPlanIndex < config.targetTotalMags)
                                 {
                                     usedSlots.Add(kCm.insertedMagPlanIndex);
+                                }
+                            }
+                            if (kCm.hasStoredBarrelState && kCm.storedHasInsertedMagazine
+                                && MagazineUtility.AreAmmoSetsEquivalent(kCm.storedInsertedMagAmmoSet, config.ammoSet)
+                                && kCm.storedInsertedMagCapacity == config.capacity)
+                            {
+                                inGun++;
+                                if (kCm.storedInsertedMagPlanIndex >= 0 && kCm.storedInsertedMagPlanIndex < config.targetTotalMags)
+                                {
+                                    usedSlots.Add(kCm.storedInsertedMagPlanIndex);
                                 }
                             }
                         }
@@ -509,9 +526,8 @@ namespace CE_MagazineFed
                     }
                     else if (compMag != null && !compMag.hasInsertedMagazine)
                     {
-                        // Missing inserted mag: needs 1 full plan
+                        // Weapon has no seated magazine; mark needsWork so a ready mag is seated (ammo demand already accounted above)
                         needsWork = true;
-                        AccumulateMissingAmmo(config.GetPlan(0), null, missingAmmoNeeded);
                     }
                 }
                 else
@@ -582,6 +598,7 @@ namespace CE_MagazineFed
 
         private void TryDispatchMechanoidAmmoJob(Pawn mech)
         {
+            if (mech?.jobs == null) return;
             if (!MagazineUtility.IsPlayerControlledMechanoid(mech)) return;
             if (!JobGiver_PackMagazines.CanAttemptPacking(mech)) return;
 
@@ -770,6 +787,7 @@ namespace CE_MagazineFed
                     }
                 }
             }
+            if (validIds.Count == 0) return;
 
             var staleKeys = new List<int>();
             foreach (var kv in pawnDataMap)

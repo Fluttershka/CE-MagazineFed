@@ -85,7 +85,7 @@ namespace CE_MagazineFed
 
         private static readonly Dictionary<AmmoDef, CachedAmmoVisual> AmmoVisualCache = new Dictionary<AmmoDef, CachedAmmoVisual>();
         private static LoadedLanguage ammoCacheLanguage;
-        private static readonly CachedPanelView ViewCache = new CachedPanelView();
+        private static readonly Dictionary<int, CachedPanelView> ViewCaches = new Dictionary<int, CachedPanelView>();
 
         // Single-slot hover tooltip cache to avoid per-frame string formatting while hovering a slot
         private static int lastHoverMagId = -1;
@@ -164,6 +164,13 @@ namespace CE_MagazineFed
         {
             roundsHash = ComputeRoundsHash(mag.rounds, loadedCount);
             LoadedLanguage curLang = LanguageDatabase.activeLanguage;
+
+            if (!ViewCaches.TryGetValue(mag.thingIDNumber, out CachedPanelView ViewCache))
+            {
+                if (ViewCaches.Count >= 8) ViewCaches.Clear();
+                ViewCache = new CachedPanelView();
+                ViewCaches[mag.thingIDNumber] = ViewCache;
+            }
 
             if (ViewCache.thingId == mag.thingIDNumber
                 && ViewCache.capacity == capacity
@@ -594,7 +601,13 @@ namespace CE_MagazineFed
                     break;
                 }
 
-                Rect itemRect = new Rect(x, rect.y, Mathf.Min(itemW - 6f, ammoMaxX - x), rect.height);
+                float clampedW = Mathf.Max(0f, Mathf.Min(itemW - 6f, ammoMaxX - x));
+                if (clampedW < swatchSize + 4f)
+                {
+                    hiddenTypes = items.Count - i;
+                    break;
+                }
+                Rect itemRect = new Rect(x, rect.y, clampedW, rect.height);
                 Rect swatchRect = new Rect(itemRect.x, swatchY, swatchSize, swatchSize);
                 Widgets.DrawBoxSolid(swatchRect, it.swatchColor);
                 GUI.color = new Color(0f, 0f, 0f, 0.45f);
@@ -619,7 +632,7 @@ namespace CE_MagazineFed
                 x += itemW;
             }
 
-            if (hiddenTypes > 0 && x + 28f <= ammoMaxX)
+            if (hiddenTypes > 0 && ammoMaxX - x >= 18f)
             {
                 GUI.color = SubtleTextColor;
                 Rect moreRect = new Rect(x, rect.y, ammoMaxX - x, rect.height);
@@ -684,8 +697,7 @@ namespace CE_MagazineFed
     [HarmonyPatch(typeof(Dialog_InfoCard), "FillCard")]
     public static class Patch_Dialog_InfoCard_FillCard_MagazineVisualizer
     {
-        private static Vector2 scrollPos;
-        private static int lastMagId = -1;
+        private static readonly Dictionary<int, Vector2> ScrollPositions = new Dictionary<int, Vector2>();
 
         public static bool Prefix(Dialog_InfoCard.InfoCardTab ___tab, Thing ___thing, ref Rect cardRect)
         {
@@ -701,11 +713,8 @@ namespace CE_MagazineFed
             // Leave standard stats untouched if an external mod embedded FillCard into a tiny sub-panel
             if (cardRect.height < 230f) return true;
 
-            if (lastMagId != mag.thingIDNumber)
-            {
-                lastMagId = mag.thingIDNumber;
-                scrollPos = Vector2.zero;
-            }
+            if (ScrollPositions.Count > 16) ScrollPositions.Clear();
+            ScrollPositions.TryGetValue(mag.thingIDNumber, out Vector2 scrollPos);
 
             // Guarantee at least 185px below for StatsReportUtility even under high UI scale / compact windows
             float maxPanelH = Mathf.Min(295f, Mathf.Max(140f, cardRect.height - 185f));
@@ -713,6 +722,7 @@ namespace CE_MagazineFed
             Rect visualRect = new Rect(cardRect.x, cardRect.y, cardRect.width, panelH);
 
             bool navigatedViaHyperlink = MagazineDetailVisualizer.DrawMagazineContentsPanel(visualRect, mag, ref scrollPos, allowAmmoHyperlink: true);
+            ScrollPositions[mag.thingIDNumber] = scrollPos;
             if (navigatedViaHyperlink)
             {
                 // Stop FillCard immediately so the closed magazine InfoCard does not repopulate

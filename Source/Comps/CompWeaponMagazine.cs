@@ -97,7 +97,10 @@ namespace CE_MagazineFed
         [Unsaved]
         public AmmoDef pendingPortLoadAmmo;
 
-        public CompAmmoUser CompAmmo => parent.TryGetComp<CompAmmoUser>();
+        [Unsaved]
+        private CompAmmoUser cachedCompAmmo;
+
+        public CompAmmoUser CompAmmo => cachedCompAmmo ?? (cachedCompAmmo = parent?.TryGetComp<CompAmmoUser>());
 
         public AmmoDef NextRound => loadedRounds != null && loadedRounds.Count > 0 ? loadedRounds[0] : CompAmmo?.CurrentAmmo;
 
@@ -221,6 +224,7 @@ namespace CE_MagazineFed
             SyncFromCompAmmo();
 
             if (!hasInsertedMagazine && loadedRounds.Count == 0) return null;
+            if (holder == null && parent.MapHeld == null) return null;
 
             AmmoSetDef set = insertedMagAmmoSet ?? ca.CurAmmoSet;
             int cap = insertedMagCapacity > 0 ? insertedMagCapacity : ca.MagSize;
@@ -228,24 +232,31 @@ namespace CE_MagazineFed
             var mag = Thing_CEMagazine.Create(set, cap, insertedMagPlanIndex, sourceDef);
             mag.rounds.AddRange(loadedRounds);
 
+            bool placed = false;
+            if (holder != null)
+            {
+                placed = holder.inventory?.innerContainer != null && holder.inventory.innerContainer.TryAdd(mag, true);
+                if (!placed && holder.MapHeld != null)
+                {
+                    placed = GenPlace.TryPlaceThing(mag, holder.PositionHeld, holder.MapHeld, ThingPlaceMode.Near);
+                }
+            }
+            else if (parent.MapHeld != null)
+            {
+                placed = GenPlace.TryPlaceThing(mag, parent.PositionHeld, parent.MapHeld, ThingPlaceMode.Near);
+            }
+
+            if (!placed)
+            {
+                if (!mag.Destroyed) mag.Destroy(DestroyMode.Vanish);
+                return null;
+            }
+
             loadedRounds.Clear();
             hasInsertedMagazine = false;
             insertedMagSourceWeaponDef = null;
             ca.CurMagCount = 0;
-
-            if (holder != null)
-            {
-                bool added = holder.inventory?.innerContainer != null && holder.inventory.innerContainer.TryAdd(mag, true);
-                if (!added && holder.MapHeld != null)
-                {
-                    GenPlace.TryPlaceThing(mag, holder.PositionHeld, holder.MapHeld, ThingPlaceMode.Near);
-                }
-                holder.TryGetComp<CompInventory>()?.UpdateInventory();
-            }
-            else if (parent.MapHeld != null)
-            {
-                GenPlace.TryPlaceThing(mag, parent.PositionHeld, parent.MapHeld, ThingPlaceMode.Near);
-            }
+            holder?.TryGetComp<CompInventory>()?.UpdateInventory();
 
             return mag;
         }
@@ -473,7 +484,14 @@ namespace CE_MagazineFed
         /// </summary>
         public void BeginBarrelSwitch(bool switchingToUnderBarrel, bool outgoingWillUnload = false)
         {
-            SyncFromCompAmmo();
+            var compUb = parent?.TryGetComp<CompUnderBarrel>();
+            if (compUb != null && compUb.OneAmmoHolder) return;
+            if (hasStoredBarrelState && storedBarrelWasUnderBarrel != switchingToUnderBarrel) return;
+
+            if (!outgoingWillUnload)
+            {
+                SyncFromCompAmmo();
+            }
 
             pendingSelectedMag = null;
             pendingManualMagChoice = false;
@@ -483,6 +501,10 @@ namespace CE_MagazineFed
             if (outgoingWillUnload)
             {
                 loadedRounds?.Clear();
+                hasInsertedMagazine = false;
+                insertedMagAmmoSet = null;
+                insertedMagCapacity = 0;
+                insertedMagSourceWeaponDef = null;
             }
 
             if (loadedRounds == null) loadedRounds = new List<AmmoDef>();
@@ -652,6 +674,8 @@ namespace CE_MagazineFed
                 loadedRounds.RemoveAll(r => r == null);
                 if (storedLoadedRounds == null) storedLoadedRounds = new List<AmmoDef>();
                 storedLoadedRounds.RemoveAll(r => r == null);
+                if (insertedMagAmmoSet != null) insertedMagAmmoSet = MagazineUtility.GetCanonicalAmmoSet(insertedMagAmmoSet);
+                if (storedInsertedMagAmmoSet != null) storedInsertedMagAmmoSet = MagazineUtility.GetCanonicalAmmoSet(storedInsertedMagAmmoSet);
 
                 SanitizeManualPrefLists(ref manualPrefAmmoDefs, ref manualPrefAmmoCounts, ref hasManualMagPref);
                 SanitizeManualPrefLists(ref storedManualPrefAmmoDefs, ref storedManualPrefAmmoCounts, ref storedHasManualMagPref);

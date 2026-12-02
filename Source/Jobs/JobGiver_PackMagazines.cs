@@ -13,11 +13,14 @@ namespace CE_MagazineFed
     public class JobGiver_PackMagazines : ThinkNode_JobGiver
     {
         private static readonly Dictionary<int, int> LastFailTick = new Dictionary<int, int>();
+        private static readonly Dictionary<int, (int tick, bool actionable)> ActionableCache = new Dictionary<int, (int, bool)>();
         private const int CooldownTicksAfterNoAmmo = 240;
+        private const int PositiveEvalCacheTicks = 60;
 
         public static void ClearCooldownCache()
         {
             LastFailTick.Clear();
+            ActionableCache.Clear();
         }
 
         public static bool IsOnCooldown(Pawn pawn)
@@ -33,8 +36,29 @@ namespace CE_MagazineFed
         {
             if (pawn != null && Find.TickManager != null)
             {
+                if (LastFailTick.Count > 512) LastFailTick.Clear();
                 LastFailTick[pawn.thingIDNumber] = Find.TickManager.TicksGame;
+                ActionableCache.Remove(pawn.thingIDNumber);
             }
+        }
+
+        private static bool HasActionablePackingWorkCached(Pawn pawn, int now)
+        {
+            if (ActionableCache.TryGetValue(pawn.thingIDNumber, out var cached)
+                && now >= cached.tick
+                && (now - cached.tick) < (cached.actionable ? PositiveEvalCacheTicks : CooldownTicksAfterNoAmmo))
+            {
+                return cached.actionable;
+            }
+            bool actionable = HasActionablePackingWork(pawn);
+            if (ActionableCache.Count > 512) ActionableCache.Clear();
+            ActionableCache[pawn.thingIDNumber] = (now, actionable);
+            if (!actionable)
+            {
+                if (LastFailTick.Count > 512) LastFailTick.Clear();
+                LastFailTick[pawn.thingIDNumber] = now;
+            }
+            return actionable;
         }
 
         public override float GetPriority(Pawn pawn)
@@ -58,9 +82,8 @@ namespace CE_MagazineFed
                 return 0f;
             }
 
-            if (!HasActionablePackingWork(pawn))
+            if (!HasActionablePackingWorkCached(pawn, now))
             {
-                LastFailTick[pawn.thingIDNumber] = now;
                 return 0f;
             }
 
@@ -84,11 +107,11 @@ namespace CE_MagazineFed
             {
                 return null;
             }
-            if (!HasActionablePackingWork(pawn))
+            if (!HasActionablePackingWorkCached(pawn, now))
             {
-                LastFailTick[pawn.thingIDNumber] = now;
                 return null;
             }
+            ActionableCache.Remove(pawn.thingIDNumber);
             return JobMaker.MakeJob(CEMF_DefOf.CEMF_PackMagazines, pawn);
         }
 
@@ -251,18 +274,39 @@ namespace CE_MagazineFed
             // If we have work that doesn't require extra colony ammo (e.g. loose ammo already in inventory,
             // or mags just need reordering, or empty mags need provisioning), it's immediately actionable!
             var weapons = MagazineUtility.GetManagedWeapons(pawn);
+            var checkedConfigs = new HashSet<PawnWeaponAmmoConfig>();
+            var mapReachableCache = new Dictionary<AmmoDef, bool>();
             for (int i = 0; i < weapons.Count; i++)
             {
                 var ca = weapons[i].TryGetComp<CompAmmoUser>();
                 if (ca == null) continue;
                 var cfg = mgr.GetOrCreateConfig(pawn, ca);
-                if (cfg == null) continue;
+                if (cfg == null || !checkedConfigs.Add(cfg)) continue;
 
                 if (!cfg.isSingleLoad)
                 {
                     var invMags = MagazineUtility.GetMagazinesInInventory(pawn, cfg.ammoSet, cfg.capacity);
                     var cm = weapons[i].TryGetComp<CompWeaponMagazine>();
-                    int inGun = (cm != null && cm.hasInsertedMagazine) ? 1 : 0;
+                    int inGun = 0;
+                    for (int k = 0; k < weapons.Count; k++)
+                    {
+                        var kCa = weapons[k].TryGetComp<CompAmmoUser>();
+                        var kCm = weapons[k].TryGetComp<CompWeaponMagazine>();
+                        if (kCm == null) continue;
+                        if (kCa != null && MagazineUtility.IsMagazineFedWeapon(kCa)
+                            && MagazineUtility.AreAmmoSetsEquivalent(kCa.CurAmmoSet, cfg.ammoSet)
+                            && kCa.MagSize == cfg.capacity
+                            && kCm.hasInsertedMagazine)
+                        {
+                            inGun++;
+                        }
+                        if (kCm.hasStoredBarrelState && kCm.storedHasInsertedMagazine
+                            && MagazineUtility.AreAmmoSetsEquivalent(kCm.storedInsertedMagAmmoSet, cfg.ammoSet)
+                            && kCm.storedInsertedMagCapacity == cfg.capacity)
+                        {
+                            inGun++;
+                        }
+                    }
                     if ((invMags.Count + inGun) < cfg.targetTotalMags)
                     {
                         bool autoProvision = CE_MagazineFedMod.Settings?.autoProvisionEmptyMags ?? true;
@@ -292,7 +336,7 @@ namespace CE_MagazineFed
                                     break;
                                 }
                             }
-                            if (CanProgressMag(pawn, cfg.GetPlan(freeSlot), null))
+                            if (CanProgressMag(pawn, cfg.GetPlan(freeSlot), null, mapReachableCache))
                             {
                                 return true;
                             }
@@ -307,7 +351,7 @@ namespace CE_MagazineFed
                         var plan = cfg.GetPlan(slot);
                         if (!plan.MatchesExactly(mag.rounds))
                         {
-                            if (CanProgressMag(pawn, plan, mag.rounds)) return true;
+                            if (CanProgressMag(pawn, plan, mag.rounds, mapReachableCache)) return true;
                         }
                     }
 
@@ -352,7 +396,7 @@ namespace CE_MagazineFed
             return false;
         }
 
-        private static bool CanProgressMag(Pawn pawn, AmmoPlan plan, List<AmmoDef> curRounds)
+        private static bool CanProgressMag(Pawn pawn, AmmoPlan plan, List<AmmoDef> curRounds, Dictionary<AmmoDef, bool> mapReachableCache = null)
         {
             plan.Normalize();
             var needed = plan.GetCountsByDef();
@@ -396,46 +440,33 @@ namespace CE_MagazineFed
                         {
                             continue;
                         }
-                        Thing t = GenClosest.ClosestThingReachable(
-                            pawn.Position,
-                            pawn.Map,
-                            ThingRequest.ForDef(kv.Key),
-                            PathEndMode.ClosestTouch,
-                            TraverseParms.For(pawn, Danger.Some),
-                            9999f,
-                            x => !x.IsForbidden(pawn)
-                                 && !x.IsBurning()
-                                 && !(x is AmmoThing at && at.IsCookingOff)
-                                 && pawn.CanReserve(x, 10, 1));
-                        if (t != null) return true;
+                        bool reachable;
+                        if (mapReachableCache != null && mapReachableCache.TryGetValue(kv.Key, out bool cachedReach))
+                        {
+                            reachable = cachedReach;
+                        }
+                        else
+                        {
+                            Thing t = GenClosest.ClosestThingReachable(
+                                pawn.Position,
+                                pawn.Map,
+                                ThingRequest.ForDef(kv.Key),
+                                PathEndMode.ClosestTouch,
+                                TraverseParms.For(pawn, Danger.Some),
+                                9999f,
+                                x => !x.IsForbidden(pawn)
+                                     && !x.IsBurning()
+                                     && !(x is AmmoThing at && at.IsCookingOff)
+                                     && pawn.CanReserve(x, 10, 1));
+                            reachable = t != null;
+                            if (mapReachableCache != null) mapReachableCache[kv.Key] = reachable;
+                        }
+                        if (reachable) return true;
                     }
                 }
             }
             return false;
         }
 
-        private static bool AnyAmmoReachableOnMap(Pawn pawn, Dictionary<AmmoDef, int> missing)
-        {
-            if (pawn.Map == null) return false;
-            var compInv = pawn.TryGetComp<CompInventory>();
-            foreach (var kv in missing)
-            {
-                if (kv.Value <= 0 || kv.Key == null) continue;
-                if (compInv != null && (!compInv.CanFitInInventory(kv.Key, out int fit) || fit <= 0)) continue;
-                Thing t = GenClosest.ClosestThingReachable(
-                    pawn.Position,
-                    pawn.Map,
-                    ThingRequest.ForDef(kv.Key),
-                    PathEndMode.ClosestTouch,
-                    TraverseParms.For(pawn, Danger.Some),
-                    9999f,
-                    x => !x.IsForbidden(pawn)
-                         && !x.IsBurning()
-                         && !(x is AmmoThing at && at.IsCookingOff)
-                         && pawn.CanReserve(x, 10, 1));
-                if (t != null) return true;
-            }
-            return false;
-        }
     }
 }

@@ -14,7 +14,7 @@ namespace CE_MagazineFed
         public string texPath;
         public string emptyTexPath;
         public Vector2 drawSize = Vector2.zero;
-        public Color color = Color.white;
+        public Color color = default;
 
         public bool HasAnyTexPath => !string.IsNullOrEmpty(texPath) || !string.IsNullOrEmpty(emptyTexPath);
     }

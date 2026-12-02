@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+  <CEMF_UnloadMagazines.label>拆解已标记的弹匣</CEMF_UnloadMagazines.label>
+  <CEMF_UnloadMagazines.verb>拆解</CEMF_UnloadMagazines.verb>
+  <CEMF_UnloadMagazines.gerund>正在拆解</CEMF_UnloadMagazines.gerund>
+</LanguageData>

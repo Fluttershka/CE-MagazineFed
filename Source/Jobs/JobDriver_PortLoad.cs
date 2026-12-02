@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using CombatExtended;
 using RimWorld;
@@ -51,6 +52,7 @@ namespace CE_MagazineFed
             if (pawn == null || !pawn.Drafted) return true;
             if (Weapon == null || CompAmmo == null || CompMag == null || targetAmmoDef == null) return true;
             if (!MagazineUtility.IsSingleLoadMultiCapacityWeapon(CompAmmo)) return true;
+            if (CompAmmo.CurAmmoSet?.ammoTypes == null || !CompAmmo.CurAmmoSet.ammoTypes.Any(al => al?.ammo == targetAmmoDef)) return true;
             if (reloadingEquipped && pawn.equipment?.Primary != Weapon) return true;
             if (reloadingInventory && (pawn.inventory == null || !pawn.inventory.innerContainer.Contains(Weapon))) return true;
             if (!reloadingEquipped && !reloadingInventory) return true;
@@ -61,9 +63,12 @@ namespace CE_MagazineFed
 
         protected override IEnumerable<Toil> MakeNewToils()
         {
-            reloadingEquipped = pawn.equipment?.Primary == Weapon;
-            reloadingInventory = pawn.inventory != null && pawn.inventory.innerContainer.Contains(Weapon);
-            initPrimary = pawn.equipment?.Primary;
+            if (!reloadingEquipped && !reloadingInventory)
+            {
+                reloadingEquipped = pawn.equipment?.Primary == Weapon;
+                reloadingInventory = pawn.inventory != null && pawn.inventory.innerContainer.Contains(Weapon);
+                initPrimary = pawn.equipment?.Primary;
+            }
 
             if (targetAmmoDef == null)
             {
@@ -79,14 +84,6 @@ namespace CE_MagazineFed
             }
             this.FailOn(IsInvalidState);
 
-            if (CompAmmo != null && CompAmmo.ShouldThrowMote && pawn.Map != null && targetAmmoDef != null)
-            {
-                MoteMaker.ThrowText(
-                    pawn.Position.ToVector3Shifted(),
-                    pawn.Map,
-                    "CEMF_Mote_PortLoading".Translate(MagazineUtility.GetShortAmmoLabel(targetAmmoDef)));
-            }
-
             // Wait toil: always 1.0x the weapon's single-round reloadTime
             Toil waitToil = new Toil { actor = pawn };
             waitToil.initAction = () =>
@@ -95,13 +92,25 @@ namespace CE_MagazineFed
                 {
                     waitToil.actor.pather?.StopDead();
                 }
+                if (Weapon == null || CompAmmo == null)
+                {
+                    EndJobWith(JobCondition.Incompletable);
+                    return;
+                }
+                if (CompAmmo.ShouldThrowMote && pawn.Map != null && targetAmmoDef != null)
+                {
+                    MoteMaker.ThrowText(
+                        pawn.Position.ToVector3Shifted(),
+                        pawn.Map,
+                        "CEMF_Mote_PortLoading".Translate(MagazineUtility.GetShortAmmoLabel(targetAmmoDef)));
+                }
+                float reloadTime = MagazineUtility.ResolveWeaponBaseReloadTime(Weapon, CompAmmo, targetAmmoDef, 1.0f);
+                float reloadFactor = Weapon.GetStatValue(CE_StatDefOf.CE_RangedWeapon_ReloadFactor);
+                float pawnReloadSpeed = Mathf.Max(0.1f, pawn.GetStatValue(CE_StatDefOf.ReloadSpeed));
+                waitToil.defaultDuration = Mathf.Max(6, Mathf.CeilToInt(GenTicks.SecondsToTicks(reloadTime) * reloadFactor / pawnReloadSpeed));
+                ticksLeftThisToil = waitToil.defaultDuration;
             };
             waitToil.defaultCompleteMode = ToilCompleteMode.Delay;
-
-            float reloadTime = MagazineUtility.ResolveWeaponBaseReloadTime(Weapon, CompAmmo, targetAmmoDef, 1.0f);
-            float reloadFactor = Weapon.GetStatValue(CE_StatDefOf.CE_RangedWeapon_ReloadFactor);
-            float pawnReloadSpeed = Mathf.Max(0.1f, pawn.GetStatValue(CE_StatDefOf.ReloadSpeed));
-            waitToil.defaultDuration = Mathf.Max(6, Mathf.CeilToInt(GenTicks.SecondsToTicks(reloadTime) * reloadFactor / pawnReloadSpeed));
 
             yield return waitToil.WithProgressBarToilDelay(TargetIndex.A);
 

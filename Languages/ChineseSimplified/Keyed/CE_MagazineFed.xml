@@ -179,4 +179,5 @@
   <CEMF_UI_Confirm>确定</CEMF_UI_Confirm>
   <CEMF_UI_Cancel>取消</CEMF_UI_Cancel>
   <CEMF_UI_SummaryNeed>本武器全部方案共需：{0}</CEMF_UI_SummaryNeed>
+  <CEMF_Mote_UnloadingMag>正在拆解弹匣：{0}</CEMF_Mote_UnloadingMag>
 </LanguageData>
