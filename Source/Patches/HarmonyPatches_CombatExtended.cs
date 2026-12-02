@@ -1926,68 +1926,169 @@ namespace CE_MagazineFed
 
     // =========================================================================
     // 12. CAI 5000 (CombatAI) soft compatibility:
-    //     Protect CEMF_ReloadMagazine, CEMF_FieldPackAndReload, and CEMF_PortLoad from being interrupted
-    //     by CombatAI's tactical cover/reaction/scan ticks (which only whitelist CE ReloadWeapon).
-    //     Preserves OnScanFinished sight/enemy state updates, grenade evasion, retreat, and melee reaction.
+    //     Protect CEMF_ReloadMagazine, CEMF_FieldPackAndReload, CEMF_PortLoad, and Phase-3 CEMF_PackMagazines
+    //     from being interrupted by CombatAI's tactical cover/reaction/forcedTarget ticks (which only whitelist CE ReloadWeapon).
+    //     Preserves CompTickRare internal state updates, third-party patches, OnScanFinished sight/enemy state,
+    //     grenade/AOE evasion (CombatAI_Goto_Retreat), and melee defense reactions.
     // =========================================================================
 
     internal static class CombatAICompatHelper
     {
+        private const string CombatAICompTypeName = "CombatAI.Comps.ThingComp_CombatAI";
+        private static readonly HashSet<string> WarnedResolutionIssues = new HashSet<string>(StringComparer.Ordinal);
+
         [ThreadStatic]
         internal static Pawn OnScanGuardedPawn;
 
-        public static bool IsProtectedReloadJob(JobDef curDef)
+        [ThreadStatic]
+        internal static Pawn CompTickRareGuardedPawn;
+
+        public static Type CombatAICompType => AccessTools.TypeByName(CombatAICompTypeName);
+        public static bool IsCombatAIInstalled => CombatAICompType != null;
+
+        public static bool IsProtectedReloadJob(Pawn pawn)
         {
-            return curDef == CEMF_DefOf.CEMF_ReloadMagazine
+            JobDef curDef = pawn?.CurJobDef;
+            if (curDef == null) return false;
+            if (curDef == CEMF_DefOf.CEMF_ReloadMagazine
                 || curDef == CEMF_DefOf.CEMF_FieldPackAndReload
-                || curDef == CEMF_DefOf.CEMF_PortLoad;
+                || curDef == CEMF_DefOf.CEMF_PortLoad)
+            {
+                return true;
+            }
+            if (curDef == CEMF_DefOf.CEMF_PackMagazines)
+            {
+                return pawn.jobs?.curDriver is JobDriver_PackMagazines packDriver && packDriver.IsInPackingPhase;
+            }
+            return false;
+        }
+
+        public static bool IsNonEmergencyCombatAIMove(JobDef def)
+        {
+            if (def == null) return false;
+            return def == JobDefOf.Goto || string.Equals(def.defName, "CombatAI_Goto_Cover", StringComparison.Ordinal);
+        }
+
+        public static void TryRedirectPathWhileReloading(Pawn pawn, Job newJob)
+        {
+            if (pawn == null || newJob == null) return;
+            if (!MoveWhileReloadUtility.IsManagedMovableJobActive(pawn)) return;
+            if (pawn.pather == null || !pawn.Spawned || pawn.Dead || pawn.Downed) return;
+
+            IntVec3 dest = newJob.targetA.IsValid ? newJob.targetA.Cell : IntVec3.Invalid;
+            if (dest.IsValid && dest != pawn.Position && pawn.Map != null && dest.InBounds(pawn.Map))
+            {
+                pawn.pather.StartPath(dest, PathEndMode.OnCell);
+            }
+        }
+
+        public static System.Reflection.MethodInfo ResolveCombatAIMethod(
+            string methodName,
+            Type[] preferredParams = null,
+            Type expectedReturnType = null)
+        {
+            Type type = CombatAICompType;
+            if (type == null) return null;
+
+            System.Reflection.MethodInfo method = null;
+            if (preferredParams != null)
+            {
+                method = AccessTools.Method(type, methodName, preferredParams);
+            }
+
+            if (method == null)
+            {
+                const System.Reflection.BindingFlags flags =
+                    System.Reflection.BindingFlags.Instance
+                    | System.Reflection.BindingFlags.Public
+                    | System.Reflection.BindingFlags.NonPublic;
+                var candidates = type.GetMethods(flags).Where(m => m.Name == methodName).ToList();
+                if (candidates.Count == 1)
+                {
+                    method = candidates[0];
+                }
+                else if (candidates.Count > 1)
+                {
+                    if (expectedReturnType != null)
+                    {
+                        var returnMatches = candidates.Where(m => m.ReturnType == expectedReturnType).ToList();
+                        if (returnMatches.Count == 1)
+                        {
+                            method = returnMatches[0];
+                        }
+                    }
+                    if (method == null)
+                    {
+                        WarnOnce(methodName, $"Ambiguous overloads ({candidates.Count}) for {CombatAICompTypeName}.{methodName}; compatibility patch skipped.");
+                        return null;
+                    }
+                }
+            }
+
+            if (method == null)
+            {
+                WarnOnce(methodName, $"Could not find {CombatAICompTypeName}.{methodName}; CAI 5000 compatibility patch skipped.");
+                return null;
+            }
+
+            if (expectedReturnType != null && method.ReturnType != expectedReturnType)
+            {
+                WarnOnce(methodName, $"Unexpected return type '{method.ReturnType.Name}' (expected '{expectedReturnType.Name}') for {CombatAICompTypeName}.{methodName}; CAI 5000 compatibility patch skipped.");
+                return null;
+            }
+
+            return method;
+        }
+
+        private static void WarnOnce(string key, string message)
+        {
+            if (WarnedResolutionIssues.Add(key))
+            {
+                Log.Warning($"[CE_MagazineFed] {message}");
+            }
         }
     }
 
     [HarmonyPatch]
     public static class Patch_CombatAI_CompTickRare_PreserveReload
     {
-        public static bool Prepare()
-        {
-            return TargetMethod() != null;
-        }
+        public static bool Prepare() => TargetMethod() != null;
 
         public static System.Reflection.MethodBase TargetMethod()
         {
-            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
-            return type != null ? AccessTools.Method(type, "CompTickRare") : null;
+            return CombatAICompatHelper.ResolveCombatAIMethod("CompTickRare", Type.EmptyTypes, typeof(void));
         }
 
-        public static bool Prefix(ThingComp __instance)
+        public static void Prefix(ThingComp __instance, out Pawn __state)
         {
+            // Keep CompTickRare running (so CAI timers, duties, and third-party patches still tick),
+            // and only guard its forcedTarget Goto StartJob/ClearQueuedJobs from interrupting reloads.
+            __state = CombatAICompatHelper.CompTickRareGuardedPawn;
             Pawn pawn = __instance?.parent as Pawn;
-            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef))
-            {
-                return false;
-            }
-            return true;
+            CombatAICompatHelper.CompTickRareGuardedPawn = (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn)) ? pawn : null;
+        }
+
+        public static Exception Finalizer(Pawn __state, Exception __exception)
+        {
+            CombatAICompatHelper.CompTickRareGuardedPawn = __state;
+            return __exception;
         }
     }
 
     [HarmonyPatch]
     public static class Patch_CombatAI_TryRangedReaction_PreserveReload
     {
-        public static bool Prepare()
-        {
-            var m = TargetMethod() as System.Reflection.MethodInfo;
-            return m != null && m.ReturnType == typeof(void);
-        }
+        public static bool Prepare() => TargetMethod() != null;
 
         public static System.Reflection.MethodBase TargetMethod()
         {
-            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
-            return type != null ? AccessTools.Method(type, "TryRangedReaction") : null;
+            return CombatAICompatHelper.ResolveCombatAIMethod("TryRangedReaction", preferredParams: null, expectedReturnType: typeof(void));
         }
 
         public static bool Prefix(ThingComp __instance)
         {
             Pawn pawn = __instance?.parent as Pawn;
-            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef))
+            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn))
             {
                 return false;
             }
@@ -1998,22 +2099,17 @@ namespace CE_MagazineFed
     [HarmonyPatch]
     public static class Patch_CombatAI_TrySearchAndDestroy_PreserveReload
     {
-        public static bool Prepare()
-        {
-            var m = TargetMethod() as System.Reflection.MethodInfo;
-            return m != null && m.ReturnType == typeof(bool);
-        }
+        public static bool Prepare() => TargetMethod() != null;
 
         public static System.Reflection.MethodBase TargetMethod()
         {
-            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
-            return type != null ? AccessTools.Method(type, "TrySearchAndDestroy") : null;
+            return CombatAICompatHelper.ResolveCombatAIMethod("TrySearchAndDestroy", Type.EmptyTypes, typeof(bool));
         }
 
         public static bool Prefix(ThingComp __instance, ref bool __result)
         {
             Pawn pawn = __instance?.parent as Pawn;
-            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef))
+            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn))
             {
                 __result = false;
                 return false;
@@ -2025,22 +2121,17 @@ namespace CE_MagazineFed
     [HarmonyPatch]
     public static class Patch_CombatAI_TryIssueMechanoidReturnToRange_PreserveReload
     {
-        public static bool Prepare()
-        {
-            var m = TargetMethod() as System.Reflection.MethodInfo;
-            return m != null && m.ReturnType == typeof(bool);
-        }
+        public static bool Prepare() => TargetMethod() != null;
 
         public static System.Reflection.MethodBase TargetMethod()
         {
-            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
-            return type != null ? AccessTools.Method(type, "TryIssueMechanoidReturnToRange") : null;
+            return CombatAICompatHelper.ResolveCombatAIMethod("TryIssueMechanoidReturnToRange", Type.EmptyTypes, typeof(bool));
         }
 
         public static bool Prefix(ThingComp __instance, ref bool __result)
         {
             Pawn pawn = __instance?.parent as Pawn;
-            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef))
+            if (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn))
             {
                 __result = false;
                 return false;
@@ -2052,26 +2143,23 @@ namespace CE_MagazineFed
     [HarmonyPatch]
     public static class Patch_CombatAI_OnScanFinished_GuardStopAll
     {
-        public static bool Prepare()
-        {
-            return TargetMethod() != null;
-        }
+        public static bool Prepare() => TargetMethod() != null;
 
         public static System.Reflection.MethodBase TargetMethod()
         {
-            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
-            return type != null ? AccessTools.Method(type, "OnScanFinished") : null;
+            return CombatAICompatHelper.ResolveCombatAIMethod("OnScanFinished", new[] { typeof(int).MakeByRefType() }, typeof(void));
         }
 
-        public static void Prefix(ThingComp __instance)
+        public static void Prefix(ThingComp __instance, out Pawn __state)
         {
+            __state = CombatAICompatHelper.OnScanGuardedPawn;
             Pawn pawn = __instance?.parent as Pawn;
-            CombatAICompatHelper.OnScanGuardedPawn = (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn.CurJobDef)) ? pawn : null;
+            CombatAICompatHelper.OnScanGuardedPawn = (pawn != null && CombatAICompatHelper.IsProtectedReloadJob(pawn)) ? pawn : null;
         }
 
-        public static Exception Finalizer(Exception __exception)
+        public static Exception Finalizer(Pawn __state, Exception __exception)
         {
-            CombatAICompatHelper.OnScanGuardedPawn = null;
+            CombatAICompatHelper.OnScanGuardedPawn = __state;
             return __exception;
         }
     }
@@ -2079,41 +2167,87 @@ namespace CE_MagazineFed
     [HarmonyPatch]
     public static class Patch_CombatAI_TryMeleeReaction_ReleaseStopAllGuard
     {
-        public static bool Prepare()
-        {
-            return TargetMethod() != null;
-        }
+        public static bool Prepare() => TargetMethod() != null;
 
         public static System.Reflection.MethodBase TargetMethod()
         {
-            var type = AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI");
-            return type != null ? AccessTools.Method(type, "TryMeleeReaction") : null;
+            return CombatAICompatHelper.ResolveCombatAIMethod("TryMeleeReaction", new[] { typeof(float), typeof(int).MakeByRefType() }, typeof(void));
         }
 
-        public static void Prefix()
+        public static void Prefix(out Pawn __state)
         {
-            // Allow genuine melee defense reactions to interrupt reload if an enemy rushes into melee
+            // Temporarily release the guard only while inside TryMeleeReaction so genuine melee defense can interrupt reload,
+            // then restore the previous guard state on exit.
+            __state = CombatAICompatHelper.OnScanGuardedPawn;
             CombatAICompatHelper.OnScanGuardedPawn = null;
+        }
+
+        public static Exception Finalizer(Pawn __state, Exception __exception)
+        {
+            CombatAICompatHelper.OnScanGuardedPawn = __state;
+            return __exception;
         }
     }
 
     [HarmonyPatch(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.StopAll))]
     public static class Patch_Pawn_JobTracker_StopAll_CombatAIGuard
     {
-        public static bool Prepare()
-        {
-            return AccessTools.TypeByName("CombatAI.Comps.ThingComp_CombatAI") != null;
-        }
+        public static bool Prepare() => CombatAICompatHelper.IsCombatAIInstalled;
 
         public static bool Prefix(Pawn ___pawn)
         {
-            if (CombatAICompatHelper.OnScanGuardedPawn != null
-                && ___pawn == CombatAICompatHelper.OnScanGuardedPawn
-                && CombatAICompatHelper.IsProtectedReloadJob(___pawn.CurJobDef))
+            if (___pawn == null) return true;
+            if ((___pawn == CombatAICompatHelper.OnScanGuardedPawn || ___pawn == CombatAICompatHelper.CompTickRareGuardedPawn)
+                && CombatAICompatHelper.IsProtectedReloadJob(___pawn))
             {
-                // Block CAI OnScanFinished's RetreatedRecently StopAll() from cancelling an active reload
                 return false;
             }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.ClearQueuedJobs))]
+    public static class Patch_Pawn_JobTracker_ClearQueuedJobs_CombatAIGuard
+    {
+        public static bool Prepare() => CombatAICompatHelper.IsCombatAIInstalled;
+
+        public static bool Prefix(Pawn ___pawn)
+        {
+            if (___pawn != null
+                && ___pawn == CombatAICompatHelper.CompTickRareGuardedPawn
+                && CombatAICompatHelper.IsProtectedReloadJob(___pawn))
+            {
+                // Prevent CAI CompTickRare's forcedTarget move from wiping queued jobs while reloading
+                return false;
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.StartJob))]
+    public static class Patch_Pawn_JobTracker_StartJob_CombatAIGuard
+    {
+        public static bool Prepare() => CombatAICompatHelper.IsCombatAIInstalled;
+
+        public static bool Prefix(Pawn ___pawn, Job newJob)
+        {
+            if (___pawn == null || newJob == null) return true;
+            if (!CombatAICompatHelper.IsProtectedReloadJob(___pawn)) return true;
+
+            if (___pawn == CombatAICompatHelper.CompTickRareGuardedPawn && newJob.def == JobDefOf.Goto)
+            {
+                // Preserve active reload during CompTickRare forcedTarget movement (mirroring CAI's CE ReloadWeapon whitelist)
+                CombatAICompatHelper.TryRedirectPathWhileReloading(___pawn, newJob);
+                return false;
+            }
+
+            if (___pawn == CombatAICompatHelper.OnScanGuardedPawn && CombatAICompatHelper.IsNonEmergencyCombatAIMove(newJob.def))
+            {
+                // Block non-emergency Goto / CombatAI_Goto_Cover from cancelling reload (allowing CombatAI_Goto_Retreat for grenade/AOE evasion)
+                CombatAICompatHelper.TryRedirectPathWhileReloading(___pawn, newJob);
+                return false;
+            }
+
             return true;
         }
     }

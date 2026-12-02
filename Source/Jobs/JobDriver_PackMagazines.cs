@@ -23,10 +23,12 @@ namespace CE_MagazineFed
         private Thing currentPickupThing;
         private int currentPickupCount;
         private int pickupTripsDone;
+        private bool lastAmmoPickupSucceeded;
         private const int MaxPickupTrips = 20;
 
         private Thing_CEMagazine currentPickupMag;
         private int magPickupTripsDone;
+        private bool lastMagPickupSucceeded;
         private const int MaxMagPickupTrips = 8;
 
         private Thing_CEMagazine currentPackingMag;
@@ -598,6 +600,8 @@ namespace CE_MagazineFed
             {
                 pickupTripsDone = 0;
                 magPickupTripsDone = 0;
+                lastMagPickupSucceeded = false;
+                lastAmmoPickupSucceeded = false;
                 roundsPackedCount = 0;
                 roundsPackedThisWave = 0;
                 pendingBatchCount = 1;
@@ -650,6 +654,7 @@ namespace CE_MagazineFed
             pickupMapMagToil.initAction = () =>
             {
                 magPickupTripsDone++;
+                lastMagPickupSucceeded = false;
                 if (currentPickupMag != null && pawn.Map?.reservationManager != null)
                 {
                     pawn.Map.reservationManager.Release(currentPickupMag, pawn, job);
@@ -663,6 +668,7 @@ namespace CE_MagazineFed
                     currentPickupMag.DeSpawn(DestroyMode.Vanish);
                     if (pawn.inventory.innerContainer.TryAdd(currentPickupMag, true))
                     {
+                        lastMagPickupSucceeded = true;
                         madeAnyProgress = true;
                     }
                     else
@@ -676,7 +682,7 @@ namespace CE_MagazineFed
             pickupMapMagToil.defaultCompleteMode = ToilCompleteMode.Instant;
             yield return pickupMapMagToil;
 
-            yield return Toils_Jump.JumpIf(findMapMagToil, () => magPickupTripsDone < MaxMagPickupTrips && madeAnyProgress);
+            yield return Toils_Jump.JumpIf(findMapMagToil, () => magPickupTripsDone < MaxMagPickupTrips && lastMagPickupSucceeded);
 
             // Phase 1.5: Provision any missing empty mags into inventory (keeping weapon's inserted magazine seated during stockpile walk!)
             yield return afterRecycleLabel;
@@ -737,6 +743,7 @@ namespace CE_MagazineFed
             pickupAmmoToil.initAction = () =>
             {
                 pickupTripsDone++;
+                lastAmmoPickupSucceeded = false;
                 Thing targetStack = currentPickupThing;
                 currentPickupThing = null;
                 if (targetStack != null && pawn.Map?.reservationManager != null)
@@ -765,6 +772,7 @@ namespace CE_MagazineFed
                     Thing taken = targetStack.SplitOff(take);
                     if (pawn.inventory.innerContainer.TryAdd(taken, true))
                     {
+                        lastAmmoPickupSucceeded = true;
                         madeAnyProgress = true;
                     }
                     else
@@ -778,7 +786,7 @@ namespace CE_MagazineFed
             yield return pickupAmmoToil;
 
             // Loop back to check if more ammo types need picking up (findPickupToil jumps to packStartLabel if none)
-            yield return Toils_Jump.JumpIf(findPickupToil, () => pickupTripsDone < MaxPickupTrips);
+            yield return Toils_Jump.JumpIf(findPickupToil, () => pickupTripsDone < MaxPickupTrips && lastAmmoPickupSucceeded);
 
             // Phase 3: Now that pawn has finished fetching ammo, eject mismatched inserted mags (if improvable) and pack round-by-round
             yield return packStartLabel;
