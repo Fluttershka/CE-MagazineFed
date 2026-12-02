@@ -2251,4 +2251,180 @@ namespace CE_MagazineFed
             return true;
         }
     }
+
+    // =========================================================================
+    // 13. Misc. Training (TrainingFacility) soft compatibility:
+    //     JobDriver_ShootingRange only inspects round 0 once (weaponCheckResult == 0) using vanilla VerbUtility,
+    //     which misses explosive/incendiary/EMP rounds loaded in later magazine slots as well as CE secondaryDamage
+    //     (e.g. AP-HE Bomb_Secondary, AP-I Flame_Secondary). Detect any dangerous round in the loaded magazine
+    //     and switch weaponCheckResult to -1 so the pawn safely throws stones instead of blowing up the range.
+    // =========================================================================
+
+    [HarmonyPatch]
+    public static class Patch_MiscTraining_ShootingRange_DangerousMixedAmmo
+    {
+        private const string ShootingRangeDriverTypeName = "TrainingFacility.JobDriver_ShootingRange";
+        private static AccessTools.FieldRef<JobDriver, int> weaponCheckResultRef;
+
+        public static bool Prepare()
+        {
+            Type type = AccessTools.TypeByName(ShootingRangeDriverTypeName);
+            if (type == null) return false;
+
+            var method = TargetMethod();
+            var field = AccessTools.Field(type, "weaponCheckResult");
+            if (method == null || field == null || field.FieldType != typeof(int))
+            {
+                Log.Warning($"[CE_MagazineFed] Detected {ShootingRangeDriverTypeName} but could not bind WatchTickAction/weaponCheckResult; Misc. Training mixed-ammo safety patch skipped.");
+                return false;
+            }
+
+            weaponCheckResultRef = AccessTools.FieldRefAccess<JobDriver, int>(field);
+            return weaponCheckResultRef != null;
+        }
+
+        public static System.Reflection.MethodBase TargetMethod()
+        {
+            Type type = AccessTools.TypeByName(ShootingRangeDriverTypeName);
+            if (type == null) return null;
+            return AccessTools.Method(type, "WatchTickAction", new[] { typeof(int) })
+                ?? AccessTools.Method(type, "WatchTickAction");
+        }
+
+        public static void Prefix(JobDriver __instance)
+        {
+            if (__instance == null || weaponCheckResultRef == null) return;
+            int curCheck = weaponCheckResultRef(__instance);
+            if (curCheck < 0) return;
+
+            Pawn pawn = __instance.pawn;
+            if (pawn == null) return;
+
+            // Check on initial tick (curCheck == 0) and right before each 350-tick firing cadence
+            if (curCheck != 0 && !pawn.IsHashIntervalTick(350)) return;
+
+            if (HasDangerousLoadedTrainingAmmo(pawn))
+            {
+                weaponCheckResultRef(__instance) = -1;
+            }
+        }
+
+        private static bool HasDangerousLoadedTrainingAmmo(Pawn pawn)
+        {
+            ThingWithComps primary = pawn.equipment?.Primary;
+            if (primary == null) return false;
+
+            var ca = primary.TryGetComp<CompAmmoUser>();
+            if (ca == null || !ca.UseAmmo || ca.CurAmmoSet?.ammoTypes == null) return false;
+
+            var cm = primary.TryGetComp<CompWeaponMagazine>();
+            if (cm != null && MagazineUtility.IsManagedWeapon(ca) && MagazineUtility.ShouldUseMagazineSystem(ca))
+            {
+                cm.SyncFromCompAmmo();
+                if (cm.loadedRounds != null && cm.loadedRounds.Count > 0)
+                {
+                    var checkedAmmo = new HashSet<AmmoDef>();
+                    for (int i = 0; i < cm.loadedRounds.Count; i++)
+                    {
+                        AmmoDef ammo = cm.loadedRounds[i];
+                        if (ammo == null || !checkedAmmo.Add(ammo)) continue;
+                        if (IsDangerousAmmoForSet(ca.CurAmmoSet, ammo))
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            }
+
+            AmmoDef current = ca.CurrentAmmo ?? ca.SelectedAmmo;
+            return current != null && IsDangerousAmmoForSet(ca.CurAmmoSet, current);
+        }
+
+        private static bool IsDangerousAmmoForSet(AmmoSetDef ammoSet, AmmoDef ammo)
+        {
+            var links = ammoSet?.ammoTypes;
+            if (links == null || ammo == null) return false;
+            for (int i = 0; i < links.Count; i++)
+            {
+                if (links[i].ammo == ammo)
+                {
+                    return IsDangerousTrainingProjectile(links[i].projectile);
+                }
+            }
+            return false;
+        }
+
+        private static bool IsDangerousTrainingProjectile(ThingDef projDef)
+        {
+            if (projDef == null) return false;
+            if (projDef.thingClass != null
+                && (typeof(ProjectileCE_Explosive).IsAssignableFrom(projDef.thingClass)
+                    || typeof(Projectile_Explosive).IsAssignableFrom(projDef.thingClass)))
+            {
+                return true;
+            }
+            if (projDef.GetCompProperties<CompProperties_Explosive>() != null
+                || projDef.GetCompProperties<CompProperties_Fragments>() != null)
+            {
+                return true;
+            }
+
+            ProjectileProperties props = projDef.projectile;
+            if (props == null) return false;
+            if (props.explosionRadius > 0f || props.ai_IsIncendiary || props.postExplosionSpawnThingDef != null)
+            {
+                return true;
+            }
+            if (IsDangerousTrainingDamage(props.damageDef))
+            {
+                return true;
+            }
+
+            if (props is ProjectilePropertiesCE propsCE && propsCE.secondaryDamage != null)
+            {
+                for (int i = 0; i < propsCE.secondaryDamage.Count; i++)
+                {
+                    var sd = propsCE.secondaryDamage[i];
+                    if (sd != null && IsDangerousTrainingDamage(sd.def))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsDangerousTrainingDamage(DamageDef dmg)
+        {
+            if (dmg == null) return false;
+            if (dmg.isExplosive
+                || dmg == DamageDefOf.Flame
+                || dmg == DamageDefOf.Burn
+                || dmg == DamageDefOf.Bomb
+                || dmg == DamageDefOf.EMP
+                || dmg == DamageDefOf.Smoke
+                || dmg == DamageDefOf.ToxGas
+                || dmg == DamageDefOf.AcidBurn
+                || dmg == DamageDefOf.Vaporize)
+            {
+                return true;
+            }
+
+            string name = dmg.defName;
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.IndexOf("Flame", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Fire", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Burn", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Bomb", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("EMP", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Explos", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Incendiary", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Thermobaric", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Prometheum", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Gas", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Acid", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+    }
 }
