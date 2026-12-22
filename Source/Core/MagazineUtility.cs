@@ -174,8 +174,9 @@ namespace CE_MagazineFed
         }
 
         /// <summary>
-        /// Maps a shared-magazine alternate-mode <see cref="AmmoSetDef"/> (e.g. <c>AmmoSet_6mmRailgun_GaussRifle_HP</c>)
-        /// to its canonical primary <see cref="AmmoSetDef"/> (<c>AmmoSet_6mmRailgun_GaussRifle</c>).
+        /// Maps any wrapper or alternate-mode <see cref="AmmoSetDef"/> that consumes the exact same physical
+        /// <see cref="AmmoDef"/>s (e.g. VWE Coilguns <c>oneAmmoHolder</c> modes, CE <c>_SB</c> variants,
+        /// Arsenal - 2077 Smart/Tech/Iconic wrapper sets) to a single canonical <see cref="AmmoSetDef"/>.
         /// </summary>
         public static AmmoSetDef GetCanonicalAmmoSet(AmmoSetDef set)
         {
@@ -185,7 +186,7 @@ namespace CE_MagazineFed
 
         /// <summary>
         /// True when two <see cref="AmmoSetDef"/>s represent the same physical magazine ammo pool
-        /// (identical reference, or linked via a CE <c>oneAmmoHolder = true</c> weapon with matching physical <see cref="AmmoDef"/>s).
+        /// (identical reference, or exact same set of physical <see cref="AmmoDef"/>s unified to one canonical root).
         /// </summary>
         public static bool AreAmmoSetsEquivalent(AmmoSetDef a, AmmoSetDef b)
         {
@@ -194,56 +195,116 @@ namespace CE_MagazineFed
             return GetCanonicalAmmoSet(a) == GetCanonicalAmmoSet(b);
         }
 
-        private static bool HaveSamePhysicalAmmoDefs(AmmoSetDef a, AmmoSetDef b)
+        private static bool IsCombatExtendedCoreAmmoSet(AmmoSetDef set)
         {
-            if (a?.ammoTypes == null || b?.ammoTypes == null) return false;
-            if (a.ammoTypes.Count == 0 || b.ammoTypes.Count == 0) return false;
+            if (set?.modContentPack == null) return false;
+            return string.Equals(set.modContentPack.PackageId, "ceteam.combatextended", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(set.modContentPack.PackageIdPlayerFacing, "CETeam.CombatExtended", StringComparison.OrdinalIgnoreCase);
+        }
 
-            var setA = new HashSet<AmmoDef>();
-            for (int i = 0; i < a.ammoTypes.Count; i++)
+        private static int CountChar(string s, char c)
+        {
+            if (string.IsNullOrEmpty(s)) return 0;
+            int n = 0;
+            for (int i = 0; i < s.Length; i++)
             {
-                if (a.ammoTypes[i]?.ammo != null) setA.Add(a.ammoTypes[i].ammo);
+                if (s[i] == c) n++;
             }
-            var setB = new HashSet<AmmoDef>();
-            for (int i = 0; i < b.ammoTypes.Count; i++)
-            {
-                if (b.ammoTypes[i]?.ammo != null) setB.Add(b.ammoTypes[i].ammo);
-            }
-            return setA.Count > 0 && setA.SetEquals(setB);
+            return n;
+        }
+
+        private static int CompareCanonicalAmmoSetPriority(AmmoSetDef a, AmmoSetDef b)
+        {
+            if (ReferenceEquals(a, b)) return 0;
+            if (a == null) return 1;
+            if (b == null) return -1;
+
+            // 1. Prefer Combat Extended's official caliber AmmoSetDef over third-party wrappers
+            bool aCE = IsCombatExtendedCoreAmmoSet(a);
+            bool bCE = IsCombatExtendedCoreAmmoSet(b);
+            if (aCE != bCE) return aCE ? -1 : 1;
+
+            string nameA = a.defName ?? "";
+            string nameB = b.defName ?? "";
+
+            // 2. Prefer standard "AmmoSet_*" naming over custom prefixed wrapper sets
+            bool aStd = nameA.StartsWith("AmmoSet_", StringComparison.Ordinal);
+            bool bStd = nameB.StartsWith("AmmoSet_", StringComparison.Ordinal);
+            if (aStd != bStd) return aStd ? -1 : 1;
+
+            // 3. Prefer base caliber over suffixed variants (e.g. AmmoSet_762x51mmNATO before AmmoSet_762x51mmNATO_SB)
+            int underA = CountChar(nameA, '_');
+            int underB = CountChar(nameB, '_');
+            if (underA != underB) return underA.CompareTo(underB);
+
+            int lenCmp = nameA.Length.CompareTo(nameB.Length);
+            if (lenCmp != 0) return lenCmp;
+
+            return StringComparer.Ordinal.Compare(nameA, nameB);
         }
 
         /// <summary>
-        /// Scans all CE weapon definitions with <c>CompProperties_UnderBarrel.oneAmmoHolder = true</c>
-        /// and registers canonical equivalence between their primary and alternate-mode <see cref="AmmoSetDef"/>s
-        /// whenever both modes consume the exact same physical <see cref="AmmoDef"/>s.
+        /// Scans all <see cref="AmmoSetDef"/>s and unifies those that accept the exact same set of physical
+        /// <see cref="AmmoDef"/>s into a single deterministic canonical root (preferring Combat Extended's core caliber def).
+        /// Enables shared magazines across CE <c>oneAmmoHolder = true</c> modes (e.g. VWE Coilguns), CE <c>_SB</c> variants,
+        /// and third-party projectile-wrapper sets (e.g. Arsenal - 2077 Smart/Tech/Iconic weapons) while never merging strict subsets.
         /// </summary>
         public static void BuildSharedAmmoSetMap()
         {
             SharedAmmoSetToCanonical.Clear();
-            foreach (ThingDef def in DefDatabase<ThingDef>.AllDefsListForReading)
+            var groups = new Dictionary<string, List<AmmoSetDef>>(StringComparer.Ordinal);
+            var defNames = new List<string>();
+            var uniqueDefs = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (AmmoSetDef set in DefDatabase<AmmoSetDef>.AllDefsListForReading)
             {
-                var mainProps = def.GetCompProperties<CompProperties_AmmoUser>();
-                var ub = def.GetCompProperties<CompProperties_UnderBarrel>();
-                if (mainProps?.ammoSet == null || ub == null || !ub.oneAmmoHolder || ub.propsUnderBarrel?.ammoSet == null)
+                if (set?.ammoTypes == null || set.ammoTypes.Count == 0) continue;
+
+                defNames.Clear();
+                uniqueDefs.Clear();
+                bool hasExcludedSpecial = false;
+
+                for (int i = 0; i < set.ammoTypes.Count; i++)
                 {
-                    continue;
+                    AmmoDef ad = set.ammoTypes[i]?.ammo;
+                    if (ad == null) continue;
+                    if (ad.ammoCount > 1 || ad.HasComp(typeof(CompApparelReloadable)))
+                    {
+                        hasExcludedSpecial = true;
+                        break;
+                    }
+                    if (!string.IsNullOrEmpty(ad.defName) && uniqueDefs.Add(ad.defName))
+                    {
+                        defNames.Add(ad.defName);
+                    }
                 }
 
-                AmmoSetDef mainSet = mainProps.ammoSet;
-                AmmoSetDef ubSet = ub.propsUnderBarrel.ammoSet;
-                if (mainSet == ubSet) continue;
-                if (!HaveSamePhysicalAmmoDefs(mainSet, ubSet)) continue;
+                if (hasExcludedSpecial || defNames.Count == 0) continue;
 
-                // Resolve any transitive chain to a single stable canonical root
-                AmmoSetDef root = mainSet;
-                int guard = 0;
-                while (SharedAmmoSetToCanonical.TryGetValue(root, out var next) && next != root && guard++ < 8)
+                defNames.Sort(StringComparer.Ordinal);
+                string signature = string.Join("|", defNames);
+                if (!groups.TryGetValue(signature, out var list))
                 {
-                    root = next;
+                    list = new List<AmmoSetDef>();
+                    groups[signature] = list;
                 }
-                if (ubSet != root && !SharedAmmoSetToCanonical.ContainsKey(ubSet))
+                list.Add(set);
+            }
+
+            foreach (var kv in groups)
+            {
+                var list = kv.Value;
+                if (list.Count <= 1) continue;
+
+                list.Sort(CompareCanonicalAmmoSetPriority);
+                AmmoSetDef canonical = list[0];
+                for (int i = 1; i < list.Count; i++)
                 {
-                    SharedAmmoSetToCanonical[ubSet] = root;
+                    AmmoSetDef alias = list[i];
+                    if (alias != null && alias != canonical)
+                    {
+                        SharedAmmoSetToCanonical[alias] = canonical;
+                    }
                 }
             }
         }
@@ -270,7 +331,7 @@ namespace CE_MagazineFed
             }
             if (SharedAmmoSetToCanonical.Count > 0)
             {
-                Log.Message($"[CE_MagazineFed] Unified {SharedAmmoSetToCanonical.Count} shared oneAmmoHolder AmmoSetDef pairs.");
+                Log.Message($"[CE_MagazineFed] Unified {SharedAmmoSetToCanonical.Count} equivalent physical-ammo AmmoSetDef aliases.");
             }
         }
 
@@ -872,8 +933,47 @@ namespace CE_MagazineFed
         }
 
         /// <summary>
+        /// True when a weapon ThingDef is a disposable / single-use firearm whose factory-loaded magazine
+        /// cannot be reloaded or replenished (e.g. Arsenal - 2077 Slaught-O-Matic with CompDisposableFillCE / Verb_ShootCEDisposable).
+        /// </summary>
+        public static bool IsDisposableWeaponDef(ThingDef def)
+        {
+            if (def == null) return false;
+            if (def.comps != null)
+            {
+                for (int i = 0; i < def.comps.Count; i++)
+                {
+                    var cp = def.comps[i];
+                    if (cp == null) continue;
+                    string propName = cp.GetType().Name;
+                    string compName = cp.compClass?.Name;
+                    if ((propName != null && propName.IndexOf("Disposable", StringComparison.OrdinalIgnoreCase) >= 0)
+                        || (compName != null && compName.IndexOf("Disposable", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        return true;
+                    }
+                }
+            }
+            var verbs = def.Verbs;
+            if (verbs != null)
+            {
+                for (int i = 0; i < verbs.Count; i++)
+                {
+                    Type vc = verbs[i]?.verbClass;
+                    if (vc == null) continue;
+                    if (typeof(Verb_ShootOneUse).IsAssignableFrom(vc)
+                        || vc.Name.IndexOf("Disposable", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Checks whether a weapon ThingDef is eligible for magazine/single-load management in Settings UI.
-        /// Excludes turrets, single-shot weapons (magSize <= 1), and multi-charge packs/fuel tanks.
+        /// Excludes turrets, disposable single-use weapons, single-shot weapons (magSize &lt;= 1), and multi-charge packs/fuel tanks.
         /// </summary>
         public static bool IsEligibleWeaponDef(ThingDef def, out CompProperties_AmmoUser props, out WeaponFeedModeOverride defaultMode)
         {
@@ -882,6 +982,7 @@ namespace CE_MagazineFed
             if (def == null || !def.IsRangedWeapon) return false;
             if (def.building != null) return false;
             if (def.weaponTags != null && def.weaponTags.Contains("TurretGun")) return false;
+            if (IsDisposableWeaponDef(def)) return false;
 
             props = def.GetCompProperties<CompProperties_AmmoUser>();
             if (props == null || props.ammoSet == null || props.magazineSize <= 1) return false;
@@ -966,7 +1067,7 @@ namespace CE_MagazineFed
             if (compAmmo == null || !compAmmo.UseAmmo) return WeaponFeedModeOverride.VanillaCE;
             if (compAmmo.turret != null || compAmmo.parent is Building_AutoloaderCE) return WeaponFeedModeOverride.VanillaCE;
             ThingDef parentDef = compAmmo.parent?.def;
-            if (parentDef != null && (parentDef.building != null || (parentDef.weaponTags != null && parentDef.weaponTags.Contains("TurretGun"))))
+            if (parentDef != null && (parentDef.building != null || (parentDef.weaponTags != null && parentDef.weaponTags.Contains("TurretGun")) || IsDisposableWeaponDef(parentDef)))
             {
                 return WeaponFeedModeOverride.VanillaCE;
             }

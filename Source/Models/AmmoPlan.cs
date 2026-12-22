@@ -41,7 +41,7 @@ namespace CE_MagazineFed
 
         public AmmoPlan(AmmoSetDef ammoSet, int capacity, AmmoDef fillAmmo = null)
         {
-            this.ammoSet = ammoSet;
+            this.ammoSet = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
             this.capacity = Math.Max(1, capacity);
             AmmoDef defaultAmmo = fillAmmo ?? GetDefaultAmmo();
             slots = new List<AmmoDef>(this.capacity);
@@ -254,6 +254,10 @@ namespace CE_MagazineFed
             Scribe_Collections.Look(ref slots, "slots", LookMode.Def);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
+                if (ammoSet != null)
+                {
+                    ammoSet = MagazineUtility.GetCanonicalAmmoSet(ammoSet);
+                }
                 Normalize();
             }
         }

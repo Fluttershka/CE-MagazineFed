@@ -1386,27 +1386,31 @@ namespace CE_MagazineFed
                 && MagazineUtility.ShouldUseMagazineSystem(wielder)
                 && MagazineUtility.IsManagedWeapon(__instance))
             {
-                yield return new Command_SingleWindowAction
+                bool hideDraftedGizmos = wielder.Drafted && (CE_MagazineFedMod.Settings?.hideDraftedMagGizmos ?? false);
+                if (!hideDraftedGizmos)
                 {
-                    defaultLabel = "CEMF_Gizmo_ManageLabel".Translate(),
-                    defaultDesc = "CEMF_Gizmo_ManageDesc".Translate(),
-                    icon = CEMF_Textures.ManageMags,
-                    action = () =>
+                    yield return new Command_SingleWindowAction
                     {
-                        Find.WindowStack.Add(new Window_MagazineManager(wielder, __instance.parent));
-                    }
-                };
-
-                if (!wielder.Drafted || (MoveWhileReloadUtility.CanMoveWhileReloading(wielder) && JobGiver_PackMagazines.HasInventoryOnlyPackingWork(wielder)))
-                {
-                    yield return new Command_PackNow
-                    {
-                        pawn = wielder,
-                        defaultLabel = "CEMF_Gizmo_PackNowLabel".Translate(),
-                        defaultDesc = "CEMF_Gizmo_PackNowDesc".Translate(),
-                        icon = CEMF_Textures.PackNow,
-                        action = () => { }
+                        defaultLabel = "CEMF_Gizmo_ManageLabel".Translate(),
+                        defaultDesc = "CEMF_Gizmo_ManageDesc".Translate(),
+                        icon = CEMF_Textures.ManageMags,
+                        action = () =>
+                        {
+                            Find.WindowStack.Add(new Window_MagazineManager(wielder, __instance.parent));
+                        }
                     };
+
+                    if (!wielder.Drafted || (MoveWhileReloadUtility.CanMoveWhileReloading(wielder) && JobGiver_PackMagazines.HasInventoryOnlyPackingWork(wielder)))
+                    {
+                        yield return new Command_PackNow
+                        {
+                            pawn = wielder,
+                            defaultLabel = "CEMF_Gizmo_PackNowLabel".Translate(),
+                            defaultDesc = "CEMF_Gizmo_PackNowDesc".Translate(),
+                            icon = CEMF_Textures.PackNow,
+                            action = () => { }
+                        };
+                    }
                 }
 
                 // Port Load gizmo for SingleLoad multi-capacity weapons (only shown when Drafted)
@@ -1451,6 +1455,7 @@ namespace CE_MagazineFed
             if (MagazineUtility.IsManagedWeapon(primaryComp)) yield break;
 
             // Otherwise, if pawn carries any managed weapon in inventory, still show the Manage Magazines gizmo!
+            if (__instance.Drafted && (CE_MagazineFedMod.Settings?.hideDraftedMagGizmos ?? false)) yield break;
             var managed = MagazineUtility.GetManagedWeapons(__instance);
             if (managed.Count > 0)
             {

@@ -70,6 +70,12 @@ namespace CE_MagazineFed
             return MagazineUtility.AreAmmoSetsEquivalent(ammoSet, set) && capacity == cap;
         }
 
+        // Hard-lock magazines as non-stackable even if a third-party stack-limit mod raises CEMF_Magazine.stackLimit,
+        // because each instance stores its own ammoSet, capacity, ordered rounds list, and metadata.
+        public override bool CanStackWith(Thing other) => false;
+
+        public override bool TryAbsorbStack(Thing other, bool respectStackLimit) => false;
+
         public override Graphic Graphic
         {
             get

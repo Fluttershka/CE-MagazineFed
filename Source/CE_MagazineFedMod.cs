@@ -63,6 +63,7 @@ namespace CE_MagazineFed
         public float emptyMagCleanupSeconds = 15f;
         public bool destroyShellOnUnload = true;
         public bool showMultiColorGizmoBar = true;
+        public bool hideDraftedMagGizmos = false;
         public bool enablePackingThumbInjury = false;
         public MoveWhileReloadingMode moveWhileReloadingMode = MoveWhileReloadingMode.AutoWithMod;
         public MoveSpeedPenaltyMode moveSpeedPenaltyMode = MoveSpeedPenaltyMode.WeaponMassFormula;
@@ -126,6 +127,7 @@ namespace CE_MagazineFed
             Scribe_Values.Look(ref emptyMagCleanupSeconds, "emptyMagCleanupSeconds", 15f);
             Scribe_Values.Look(ref destroyShellOnUnload, "destroyShellOnUnload", true);
             Scribe_Values.Look(ref showMultiColorGizmoBar, "showMultiColorGizmoBar", true);
+            Scribe_Values.Look(ref hideDraftedMagGizmos, "hideDraftedMagGizmos", false);
             Scribe_Values.Look(ref enablePackingThumbInjury, "enablePackingThumbInjury", false);
             Scribe_Values.Look(ref moveWhileReloadingMode, "moveWhileReloadingMode", MoveWhileReloadingMode.AutoWithMod);
             Scribe_Values.Look(ref moveSpeedPenaltyMode, "moveSpeedPenaltyMode", MoveSpeedPenaltyMode.WeaponMassFormula);
@@ -393,6 +395,7 @@ namespace CE_MagazineFed
             }
             listing.CheckboxLabeled("CEMF_Settings_DestroyShellOnUnload".Translate(), ref Settings.destroyShellOnUnload);
             listing.CheckboxLabeled("CEMF_Settings_ShowMultiColorBar".Translate(), ref Settings.showMultiColorGizmoBar);
+            listing.CheckboxLabeled("CEMF_Settings_HideDraftedMagGizmos".Translate(), ref Settings.hideDraftedMagGizmos);
             listing.CheckboxLabeled("CEMF_Settings_EnableThumbInjury".Translate(), ref Settings.enablePackingThumbInjury);
 
             listing.Gap(12f);
@@ -715,13 +718,26 @@ namespace CE_MagazineFed
     {
         static CEMF_StartupInjector()
         {
+            EnforceNonStackableMagazineDef();
             InjectMissingWeaponMagazineComps();
             MagazineUtility.CacheOriginalWeaponPropsAndApplyOverrides();
             LongEventHandler.ExecuteWhenFinished(() =>
             {
+                EnforceNonStackableMagazineDef();
                 InjectMissingWeaponMagazineComps();
                 MagazineUtility.CacheOriginalWeaponPropsAndApplyOverrides();
             });
+        }
+
+        public static void EnforceNonStackableMagazineDef()
+        {
+            ThingDef magDef = CEMF_DefOf.CEMF_Magazine;
+            if (magDef != null && magDef.stackLimit != 1)
+            {
+                int prev = magDef.stackLimit;
+                magDef.stackLimit = 1;
+                Log.Message($"[CE_MagazineFed] Restored CEMF_Magazine.stackLimit from {prev} to 1 to prevent stack-limit mods from merging distinct magazines.");
+            }
         }
 
         public static void InjectMissingWeaponMagazineComps()

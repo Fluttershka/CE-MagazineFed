@@ -26,6 +26,7 @@ namespace CE_MagazineFed
 
         public GameComponent_MagazineManager(Game game)
         {
+            CEMF_StartupInjector.EnforceNonStackableMagazineDef();
             JobGiver_PackMagazines.ClearCooldownCache();
             MoveWhileReloadUtility.ClearCaches();
         }
